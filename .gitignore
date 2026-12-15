@@ -1,0 +1,110 @@
+# KeyPassXD — arquivos que NÃO devem ser versionados
+#
+# Versiona-se apenas o código-fonte necessário para compilar e executar o
+# aplicativo: src/, src-tauri/ (Rust), Plugin-Omarchy/, scripts de build
+# e os lockfiles (package-lock.json e Cargo.lock — garanta que eles
+# NUNCA entrem aqui: são a garantia de builds reproduzíveis).
+# Tudo abaixo é gerado localmente, baixado na instalação de dependências,
+# artefato de build ou dado sensível do usuário.
+
+# ── Dependências Node (apenas o Tauri CLI, devDependency de build) ────────
+node_modules/
+.npm/
+.pnp.*
+.yarn/
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ── Rust / Tauri: artefatos de compilação e arquivos gerados ──────────────
+/src-tauri/target/
+target/
+src-tauri/gen/schemas/
+*.rs.bk
+
+# ── Pacotes/bundles finais (gerados por build.sh / tauri build) ───────────
+# O build.sh copia o AppImage para a raiz como KeyPassXD.AppImage.
+*.AppImage
+*.appimage
+*.dmg
+*.deb
+*.rpm
+*.msi
+*.nsis
+*.pkg
+dist/
+build/
+
+# ── Python (Plugin-Omarchy) ────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+htmlcov/
+*.egg-info/
+.eggs/
+
+# ── Cobertura de testes ────────────────────────────────────────────────────
+coverage/
+.nyc_output/
+
+# ── Cofres, backups e segredos (NUNCA versionar) ───────────────────────────
+# Vaults KDBX do usuário, backups automáticos (*-backup-*.kdbx,
+# KeyPassXD-*.kdbx), cópia pré-restore (*.pre-restore.kdbx.bak) e
+# arquivos-chave de cofres reais.
+*.kdbx
+*.kdbx.bak
+*.kdbx.*
+*.keyx
+*.key
+# Exceções: fixtures sintéticas dos testes em Rust (src-tauri/tests/).
+!src-tauri/tests/fixtures/*.kdbx
+!src-tauri/tests/fixtures/*.keyx
+!src-tauri/tests/fixtures/*.key
+# Exportações em texto puro (CSV/XML do app) e credenciais locais.
+*.csv
+*.xml
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+
+# ── Logs e temporários ─────────────────────────────────────────────────────
+logs/
+*.log
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*~
+*.swp
+*.swo
+#*#
+.#*#
+
+# ── Sistema operacional ────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+
+# ── Editores e IDEs ────────────────────────────────────────────────────────
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# ── Ferramentas locais (estado/configuração desta máquina) ─────────────────
+.kilo/

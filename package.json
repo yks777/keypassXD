@@ -1,0 +1,14 @@
+{
+  "name": "keypassxd",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KeyPassXD — gerenciador de senhas local, offline e compatível com KDBX. Ferramentas de build apenas; o aplicativo em execução não usa a rede.",
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tauri build",
+    "build:appimage": "tauri build --bundles appimage"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

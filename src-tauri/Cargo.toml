@@ -1,0 +1,39 @@
+[package]
+name = "keypassxd"
+version = "0.1.0"
+description = "KeyPassXD — gerenciador de senhas local, offline e compatível com KDBX (KeePassXC)"
+authors = ["KeyPassXD contributors"]
+license = "GPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "keypassxd_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# KDBX (KeePass) database engine — leitura KDBX3/KDBX4 e escrita KDBX4
+keepass = { version = "0.18", features = ["save_kdbx4", "totp"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+getrandom = "0.3"
+zeroize = "1"
+qrcode = { version = "0.14", features = ["svg"] }
+base64 = "0.22"
+quick-xml = "0.37"
+# Checksum BIP39 (já presente no lockfile via crate keepass)
+sha2 = "0.10"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = 3
