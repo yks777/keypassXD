@@ -15,7 +15,9 @@ use serde::Serialize;
 
 use crate::dto::{parse_time, FieldDto};
 use crate::entries::{find_or_create_group_path, insert_deep_entry, DeepEntry};
-use crate::state::{load_settings, read_keyfile, store_settings, AppState, BackupRecord, Session};
+use crate::state::{
+    load_settings, read_keyfile, store_settings, AppState, BackupRecord, VaultSession,
+};
 use crate::vault;
 
 fn now_label() -> String {
@@ -48,11 +50,15 @@ pub fn maybe_auto_backup(app: &tauri::AppHandle, state: &AppState) {
         return;
     }
     let (path, locked) = {
-        let guard = match state.session.lock() {
+        let sessions = match state.sessions.lock() {
             Ok(g) => g,
             Err(_) => return,
         };
-        match guard.as_ref() {
+        let active_id = match state.active_vault_id.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        match active_id.as_ref().and_then(|id| sessions.get(id)) {
             Some(s) => (s.path.clone(), s.is_locked()),
             None => return,
         }
@@ -170,7 +176,7 @@ pub fn restore_backup(
 /// Núcleo do restore (sem Tauri, testável): valida o backup **em memória**
 /// com a chave atual antes de tocar em qualquer arquivo. Só depois guarda a
 /// cópia preventiva, grava atomicamente e troca o banco em memória.
-pub fn restore_backup_bytes(session: &mut Session, bytes: &[u8]) -> Result<(), String> {
+pub fn restore_backup_bytes(session: &mut VaultSession, bytes: &[u8]) -> Result<(), String> {
     if session.is_locked() {
         return Err("Desbloqueie o cofre para restaurar um backup.".to_string());
     }

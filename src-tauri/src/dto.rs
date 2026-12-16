@@ -22,6 +22,18 @@ pub const CRYPTO_PUBLIC_ADDRESS_KEY: &str = "Public Address";
 pub const CRYPTO_EXTENDED_PUBLIC_KEY: &str = "Extended Public Key";
 pub const CRYPTO_DERIVATION_PATH_KEY: &str = "Derivation Path";
 
+/// Nomes de campos reservados para chaves SSH (Fase 1).
+pub const SSH_PRIVATE_KEY_FIELD: &str = "KeyPassXD.SSH.PrivateKey";
+pub const SSH_PUBLIC_KEY_FIELD: &str = "KeyPassXD.SSH.PublicKey";
+pub const SSH_FINGERPRINT_CD: &str = "KeyPassXD.SSH.Fingerprint";
+pub const SSH_ALGORITHM_CD: &str = "KeyPassXD.SSH.Algorithm";
+pub const SSH_COMMENT_CD: &str = "KeyPassXD.SSH.Comment";
+pub const SSH_EXPIRES_CD: &str = "KeyPassXD.SSH.Expires";
+pub const SSH_AUTO_LOAD_CD: &str = "KeyPassXD.SSH.AutoLoad";
+pub const SSH_LIFETIME_SECS_CD: &str = "KeyPassXD.SSH.LifetimeSecs";
+pub const SSH_CREATED_CD: &str = "KeyPassXD.SSH.Created";
+pub const SSH_DESCRIPTION_CD: &str = "KeyPassXD.SSH.Description";
+
 /// Nomes reservados que o editor genérico e o `detail_of` nunca expõem/editam.
 pub fn is_crypto_secret_field(name: &str) -> bool {
     matches!(name, CRYPTO_RECOVERY_PHRASE_KEY | CRYPTO_PASSPHRASE_KEY)
@@ -38,6 +50,30 @@ pub fn is_crypto_field(name: &str) -> bool {
             | CRYPTO_PUBLIC_ADDRESS_KEY
             | CRYPTO_EXTENDED_PUBLIC_KEY
             | CRYPTO_DERIVATION_PATH_KEY
+    )
+}
+
+/// Campos de chave SSH (Fase 1): o editor genérico nunca os toca.
+pub fn is_ssh_field(name: &str) -> bool {
+    matches!(
+        name,
+        SSH_PRIVATE_KEY_FIELD | SSH_PUBLIC_KEY_FIELD
+    )
+}
+
+/// Chaves de custom data reservadas para chaves SSH (Fase 1).
+pub fn is_ssh_custom_data_key(key: &str) -> bool {
+    matches!(
+        key,
+        crate::dto::ENTRY_TYPE_KEY
+            | SSH_FINGERPRINT_CD
+            | SSH_ALGORITHM_CD
+            | SSH_COMMENT_CD
+            | SSH_EXPIRES_CD
+            | SSH_AUTO_LOAD_CD
+            | SSH_LIFETIME_SECS_CD
+            | SSH_CREATED_CD
+            | SSH_DESCRIPTION_CD
     )
 }
 

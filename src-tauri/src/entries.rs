@@ -11,7 +11,7 @@ use keepass::db::{
     fields, CustomDataItem, CustomDataValue, Database, EntryId, EntryMut, EntryRef, GroupId,
     GroupRef, Times, Value,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::dto::*;
@@ -34,7 +34,7 @@ pub fn parse_group_id(s: &str) -> Result<GroupId, String> {
 // Snapshot profundo (para duplicar e importar sem manter referências vivas)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeepEntry {
     pub group_path: Vec<String>,
     pub title: String,
@@ -178,6 +178,7 @@ fn apply_to_entry(entry: &mut EntryMut<'_>, data: &ApplyData) {
             || fields::KNOWN_FIELDS.contains(&f.name.as_str())
             || f.name == fields::OTP
             || is_crypto_field(&f.name)
+            || is_ssh_field(&f.name)
         {
             continue;
         }
@@ -230,7 +231,7 @@ fn apply_to_entry(entry: &mut EntryMut<'_>, data: &ApplyData) {
     let existing_cd: Vec<String> = entry
         .custom_data
         .keys()
-        .filter(|k| *k != FAVORITE_KEY && *k != ENTRY_TYPE_KEY)
+        .filter(|k| *k != FAVORITE_KEY && *k != ENTRY_TYPE_KEY && !is_ssh_custom_data_key(k))
         .cloned()
         .collect();
     for key in existing_cd {
@@ -239,7 +240,11 @@ fn apply_to_entry(entry: &mut EntryMut<'_>, data: &ApplyData) {
         }
     }
     for f in &data.custom_data {
-        if f.name.trim().is_empty() || f.name == FAVORITE_KEY || f.name == ENTRY_TYPE_KEY {
+        if f.name.trim().is_empty()
+            || f.name == FAVORITE_KEY
+            || f.name == ENTRY_TYPE_KEY
+            || is_ssh_custom_data_key(&f.name)
+        {
             continue;
         }
         set_cd(entry, &f.name, &f.value);
@@ -858,7 +863,30 @@ pub fn attachment_save_to(
             .ok_or_else(|| "Anexo não encontrado.".to_string())?;
         Ok(att.data.get().clone())
     })?;
+    // Protege contra path traversal: rejeita caminhos com ".." ou componentes perigosos.
+    validate_dest_path(&dest_path)?;
     vault::atomic_write(Path::new(&dest_path), &bytes)
+}
+
+/// Valida que o caminho de destino não contenha tentativa de path traversal.
+fn validate_dest_path(path: &str) -> Result<(), String> {
+    let p = Path::new(path);
+    for component in p.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                return Err("Caminho de destino não permitido (path traversal).".to_string());
+            }
+            std::path::Component::CurDir => {}
+            _ => {}
+        }
+    }
+    // Nome do arquivo não pode conter separadores perigosos.
+    if let Some(fname) = p.file_name().and_then(|n| n.to_str()) {
+        if fname.contains("..") || fname.contains('/') || fname.contains('\\') {
+            return Err("Nome de arquivo de destino inválido.".to_string());
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1383,5 +1411,15 @@ mod tests {
         // Operador/data inválidos são descartados, texto livre permanece.
         let toks = parse_search_tokens("updated:>ontem vale");
         assert_eq!(toks, vec![SearchToken::Text("vale".to_string())]);
+    }
+
+    #[test]
+    fn validate_dest_path_rejects_traversal() {
+        assert!(validate_dest_path("/home/user/safe.pdf").is_ok());
+        assert!(validate_dest_path("relative/path/file.pdf").is_ok());
+        assert!(validate_dest_path("../etc/passwd").is_err());
+        assert!(validate_dest_path("/home/user/../../etc/passwd").is_err());
+        assert!(validate_dest_path("..\\..\\windows\\system32").is_err());
+        assert!(validate_dest_path("file/../name.pdf").is_err());
     }
 }

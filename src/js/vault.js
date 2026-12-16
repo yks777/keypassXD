@@ -1375,7 +1375,7 @@ function addFieldRow(overlay, selector, kind) {
 
 /* --------------------------- Modais de grupo -------------------------- */
 
-async function openGroupModal(parentId, editGroupId) {
+export async function openGroupModal(parentId, editGroupId) {
   const editing = editGroupId ? findGroup(S.tree, editGroupId) : null;
   openModal({
     title: editing ? "Editar grupo" : "Novo grupo",

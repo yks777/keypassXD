@@ -115,11 +115,19 @@ pub fn quick_unlock_status(state: tauri::State<'_, AppState>) -> bool {
     // Pega só o caminho sob o lock; o acesso ao keyring (pode ser lento ou
     // interativo) fica fora dele.
     let path = {
-        let guard = match state.session.lock() {
+        let sessions = match state.sessions.lock() {
             Ok(g) => g,
             Err(_) => return false,
         };
-        match guard.as_ref() {
+        let active_id = match state.active_vault_id.lock() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        let id = match active_id.as_ref() {
+            Some(i) => i,
+            None => return false,
+        };
+        match sessions.get(id) {
             Some(session) => session.path.to_string_lossy().to_string(),
             None => return false,
         }
@@ -221,13 +229,20 @@ pub fn quick_unlock_unlock(
 ) -> Result<VaultInfo, String> {
     // Lê o blob fora do lock da sessão (keyring pode ser lento/interativo).
     let (path_string, blob_json) = {
-        let guard = state
-            .session
+        let sessions = state
+            .sessions
             .lock()
             .map_err(|_| "Erro interno de estado.".to_string())?;
-        let session = guard
+        let active_id = state
+            .active_vault_id
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        let id = active_id
             .as_ref()
             .ok_or_else(|| "Nenhum cofre aberto.".to_string())?;
+        let session = sessions
+            .get(id)
+            .ok_or_else(|| "Cofre ativo não encontrado.".to_string())?;
         if !session.is_locked() {
             return Ok(vault::vault_info_of(session));
         }

@@ -18,7 +18,7 @@
     <section id="screen-open" class="screen" aria-label="Abrir cofre"></section>
 
     <!-- Shell principal -->
-    <div id="shell" style="display:none;height:100vh">
+    <div id="shell" style="height:100vh">
       <div id="app">
         <aside class="sidebar" id="sidebar">
           <div class="sidebar-head">
@@ -67,12 +67,48 @@
               <button class="btn sm ghost" id="btn-lock" title="Bloquear cofre (Ctrl+B)"><img class="icon sm" src="assets/icons/lock.svg" alt=""> Bloquear</button>
             </div>
           </header>
-          <main class="content" id="page-content"></main>
+          <main class="content" id="page-content">
+            <div id="boot-error" style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;padding:24px;text-align:center">
+              <div style="max-width:460px">
+                <div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:24px;color:var(--text)">
+                  <div style="font-size:13px;color:var(--text-3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px">Iniciando KeyPassXD…</div>
+                  <div style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text)">Aguarde enquanto a interface é carregada.</div>
+                </div>
+              </div>
+            </div>
+          </main>
         </div>
       </div>
     </div>
 
     <div id="toasts" aria-live="polite"></div>
+    <script>
+      /* Erro global: em vez de tela preta, injeta a mensagem na tela. */
+      const _showJsError = (msg) => {
+        const shell = document.getElementById("shell");
+        if (shell) shell.style.display = "";
+        const content = document.getElementById("page-content");
+        if (content) {
+          content.style.display = "flex";
+          content.style.flexDirection = "column";
+          content.style.alignItems = "center";
+          content.style.justifyContent = "center";
+          content.style.height = "100vh";
+          content.style.padding = "24px";
+          content.style.textAlign = "center";
+          content.innerHTML = `
+            <div style="max-width:460px">
+              <div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:24px;color:var(--text)">
+                <div style="font-size:13px;color:var(--text-3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px">Erro ao iniciar</div>
+                <div style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text)">O KeyPassXD não conseguiu iniciar a interface.</div>
+                <pre style="font-size:11.5px;font-family:var(--mono);color:var(--text-2);white-space:pre-wrap;word-break:break-word;line-height:1.5;background:var(--bg-2);border:1px solid var(--border-soft);border-radius:6px;padding:10px 12px;overflow:auto">${String(msg ?? "").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
+              </div>
+            </div>`;
+        }
+      };
+      window.onerror = (msg) => { _showJsError(msg); return true; };
+      window.addEventListener("unhandledrejection", (e) => { _showJsError(e.reason); });
+    </script>
     <script type="module" src="main.js"></script>
   </body>
 </html>

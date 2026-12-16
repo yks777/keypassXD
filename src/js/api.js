@@ -198,8 +198,42 @@ export function findEntrySummary(node, id) {
 
 export async function copyText(text, what = "Copiado") {
   const secs = S.settings ? Number(S.settings.clipboard_clear_seconds || 0) : 0;
-  await invoke("copy_secret", { text: String(text), clearAfterSecs: secs > 0 ? secs : null });
+  await invoke("copy_secret", {
+    text: String(text),
+    vaultId: S.vault?.id || "",
+    clearAfterSecs: secs > 0 ? secs : null,
+  });
+  await invoke("secretRecordClipboardCopy", {
+    vaultId: S.vault?.id || "",
+    text: String(text),
+  });
   return what;
+}
+
+/* ------------------------- Security Center ------------------------------- */
+
+export async function securityStatus() {
+  return await invoke("secret_security_status");
+}
+
+export async function securityRecentEvents(limit = 50) {
+  return await invoke("secret_recent_events", { limit });
+}
+
+export async function securityLockAll() {
+  return await invoke("secret_lock_all");
+}
+
+export async function securityCleanupClipboard(vaultId) {
+  return await invoke("secret_cleanup_clipboard", { vaultId });
+}
+
+export async function securityUnlockVault(vaultId, password, keyfileBytes) {
+  return await invoke("secret_unlock_vault", { vaultId, password, keyfileBytes });
+}
+
+export async function securityClipboardDefaultClearSecs() {
+  return await invoke("secret_clipboard_default_clear_secs");
 }
 
 /* Tipos de entrada e seus ícones Lucide locais. */

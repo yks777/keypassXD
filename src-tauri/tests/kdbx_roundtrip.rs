@@ -52,6 +52,7 @@ fn create_save_and_reopen_roundtrip() {
         entry.tags.push("teste".to_string());
     }
     let mut session = Session {
+        id: "test".to_string(),
         path: path.clone(),
         key: material("correta-123"),
         db: Some(db),
@@ -109,6 +110,7 @@ fn kdbx3_database_upgrades_on_save_and_preserves_entries() {
 
     let dest = temp_path("upgrade3");
     let mut session = Session {
+        id: "test".to_string(),
         path: dest.clone(),
         key: material("demopass"),
         db: Some(db),
@@ -244,6 +246,7 @@ fn session_with_password(path: PathBuf, password: &str) -> Session {
         entry.set_protected(fields::PASSWORD, "s3nha-d3-teste!");
     }
     let mut session = Session {
+        id: "test".to_string(),
         path,
         key: material(password),
         db: Some(db),
@@ -315,6 +318,7 @@ fn external_change_blocks_save() {
         vault::build_config_for_new_vault("argon2id", "aes256", 16, 3, 2, 1000).expect("config");
     let db = keepass::db::Database::with_config(config);
     let mut session = Session {
+        id: "test".to_string(),
         path: path.clone(),
         key: material("correta-123"),
         db: Some(db),

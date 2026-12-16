@@ -19,6 +19,8 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-single-instance = "2"
+# Fase 2 — Auto-Type: atalhos globais multiplataforma (X11, Windows, macOS)
+tauri-plugin-global-shortcut = "2"
 # PIN rápido (opt-in): KDF + AEAD para cifrar o material de chave no keyring do SO
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
@@ -37,6 +39,38 @@ base64 = "0.22"
 quick-xml = "0.41"
 # Checksum BIP39 (já presente no lockfile via crate keepass)
 sha2 = "0.10"
+
+# Fase 1 — Integrações nativas e segurança
+# Secret Service (D-Bus) — apenas Linux
+zbus = { version = "4", optional = true }
+# Protocolo do agente SSH (UNIX socket / named pipe)
+ssh2 = { version = "0.9", optional = true }
+# Acesso HID USB a dispositivos de segurança (YubiKey / OnlyKey)
+hidapi = { version = "1", optional = true }
+# Geração e parse de chaves SSH (RSA, Ed25519, ECDSA)
+openssl = { version = "0.10", optional = true }
+rsa = { version = "0.10", optional = true }
+ed25519 = { version = "2", optional = true }
+signature = { version = "2", optional = true }
+rand = { version = "0.8", optional = true }
+thiserror = "1"
+futures = { version = "0.3", optional = true }
+
+# Fase 2 — Auto-Type (Linux X11): detecção de janela e XTest pelo protocolo X11
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
+
+[features]
+default = []
+# Habilita integrações nativas (desligado por padrão para builds mínimos)
+ssh-agent = ["ssh2", "openssl", "rsa", "ed25519", "signature", "rand"]
+secret-service = ["zbus", "futures"]
+hardware-keys = ["hidapi"]
+phase-1 = ["ssh-agent", "secret-service", "hardware-keys"]
+# Fase 2 — Auto-Type sempre compilado (não depende de assets externos)
+auto-type = []
+phase-2 = ["auto-type"]
+phase-3 = []
 
 [profile.release]
 panic = "abort"

@@ -20,7 +20,9 @@ use zeroize::Zeroizing;
 use crate::dto::VaultInfo;
 use crate::generator::evaluate_strength;
 use crate::reports;
-use crate::state::{load_settings, read_keyfile, store_settings, AppState, KeyMaterial, Session};
+use crate::state::{
+    load_settings, read_keyfile, store_settings, AppState, KeyMaterial, VaultSession,
+};
 
 pub fn version_label(version: &DatabaseVersion) -> String {
     match version {
@@ -137,7 +139,7 @@ pub fn file_fingerprint(path: &Path) -> Option<String> {
 /// (alterado/removido por outro programa ou dispositivo, ou surgiu para um
 /// cofre que ainda não existia). Não corrige TOCTOU entre esta checagem e o
 /// `rename` — janela mínima aceita até o lock de arquivo da fase 0.4.
-fn ensure_not_changed_externally(session: &Session) -> Result<(), String> {
+fn ensure_not_changed_externally(session: &VaultSession) -> Result<(), String> {
     let changed = |msg: &str| Err(format!("{EXTERNAL_CHANGE_PREFIX} {msg}"));
     match &session.file_fingerprint {
         Some(expected) => {
@@ -184,7 +186,7 @@ pub fn serialize_database(
 /// Salva a sessão no seu arquivo, atomicamente. Bancos KDBX3/KDBX4 antigos são
 /// convertidos para a versão suportada na escrita (KDBX 4.x), preservando
 /// cifras/KDF já configuradas no cabeçalho lido.
-pub fn save_session(session: &mut Session, backup_before_save: bool) -> Result<(), String> {
+pub fn save_session(session: &mut VaultSession, backup_before_save: bool) -> Result<(), String> {
     // Antes de qualquer escrita (inclusive a cópia .bak): se o arquivo
     // mudou em disco, nada é tocado.
     ensure_not_changed_externally(session)?;
@@ -260,7 +262,7 @@ fn compression_label(config: &DatabaseConfig) -> String {
     }
 }
 
-pub fn vault_info_of(session: &Session) -> VaultInfo {
+pub fn vault_info_of(session: &VaultSession) -> VaultInfo {
     let keyfile_fingerprint = session.key.keyfile.as_ref().map(|bytes| {
         fingerprint_bytes(bytes)
             .chars()
@@ -465,7 +467,9 @@ pub fn vault_create(
     db.root_mut().name = name.trim().to_string();
     db.meta.master_key_changed = Some(NaiveDateTime::default());
 
-    let mut session = Session {
+    let vault_id = uuid::Uuid::new_v4().to_string();
+    let mut session = VaultSession {
+        id: vault_id.clone(),
         path: path_buf.clone(),
         key: material,
         db: Some(db),
@@ -478,11 +482,12 @@ pub fn vault_create(
     let info = vault_info_of(&session);
 
     let mut guard = state
-        .session
+        .sessions
         .lock()
         .map_err(|_| "Erro interno de estado.".to_string())?;
-    *guard = Some(session);
+    guard.insert(vault_id.clone(), session);
     drop(guard);
+    state.set_active(&vault_id)?;
     remember_vault(&app, &path_buf);
     Ok(info)
 }
@@ -505,7 +510,9 @@ pub fn vault_open(
     };
     let material = build_key_material(&password, keyfile_bytes)?;
     let db = open_database_at(&path_buf, &material)?;
-    let mut session = Session {
+    let vault_id = uuid::Uuid::new_v4().to_string();
+    let mut session = VaultSession {
+        id: vault_id.clone(),
         file_fingerprint: file_fingerprint(&path_buf),
         quick_failures: 0,
         path: path_buf.clone(),
@@ -517,11 +524,12 @@ pub fn vault_open(
     session.last_saved = file_modified_label(&path_buf);
     let info = vault_info_of(&session);
     let mut guard = state
-        .session
+        .sessions
         .lock()
         .map_err(|_| "Erro interno de estado.".to_string())?;
-    *guard = Some(session);
+    guard.insert(vault_id.clone(), session);
     drop(guard);
+    state.set_active(&vault_id)?;
     remember_vault(&app, &path_buf);
     crate::backup::maybe_auto_backup(&app, &state);
     Ok(info)
@@ -627,10 +635,188 @@ pub fn vault_list(dir: String) -> Result<Vec<VaultFileDto>, String> {
 #[tauri::command]
 pub fn vault_lock(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.with_session(|session| {
+        // Zeroiza o material de chave (senha + arquivo-chave) para não
+        // permanecer em texto claro na memória após o bloqueio.
+        session.key.password = Zeroizing::new(String::new());
+        session.key.keyfile = None;
         session.db = None;
         session.dirty = false;
         Ok(())
     })
+}
+
+/// Resumo de um cofre atualmente aberto (não contém segredos).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OpenVaultInfo {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub locked: bool,
+    pub dirty: bool,
+    pub active: bool,
+    pub entries: usize,
+    pub groups: usize,
+    pub format_version: String,
+}
+
+/// Lista todos os cofres atualmente abertos, indicando qual está ativo.
+#[tauri::command]
+pub fn vault_list_open(state: tauri::State<'_, AppState>) -> Result<Vec<OpenVaultInfo>, String> {
+    let sessions = state
+        .sessions
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
+    let active_id = state
+        .active_vault_id
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
+    let active = active_id.as_deref();
+
+    let mut out: Vec<OpenVaultInfo> = Vec::new();
+    for (id, session) in sessions.iter() {
+        let (entries, groups, format_version) = match &session.db {
+            Some(db) => (
+                db.num_entries(),
+                db.num_groups(),
+                version_label(&db.config.version),
+            ),
+            None => (0, 0, "bloqueado".to_string()),
+        };
+        let name = session
+            .path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Cofre".to_string());
+        out.push(OpenVaultInfo {
+            id: id.clone(),
+            name,
+            path: session.path.to_string_lossy().to_string(),
+            locked: session.is_locked(),
+            dirty: session.dirty,
+            active: active == Some(id),
+            entries,
+            groups,
+            format_version,
+        });
+    }
+    out.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+/// Altera o cofre ativo para o `vault_id` informado.
+#[tauri::command]
+pub fn vault_switch_active(
+    state: tauri::State<'_, AppState>,
+    vault_id: String,
+) -> Result<VaultInfo, String> {
+    state.set_active(&vault_id)?;
+    let sessions = state
+        .sessions
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
+    let session = sessions
+        .get(&vault_id)
+        .ok_or_else(|| "Cofre não encontrado.".to_string())?;
+    Ok(vault_info_of(session))
+}
+
+/// Fecha um cofre específico pelo `id`. Se for o ativo, limpa o ativo.
+#[tauri::command]
+pub fn vault_close_vault(
+    state: tauri::State<'_, AppState>,
+    vault_id: String,
+) -> Result<(), String> {
+    let was_active = {
+        let active = state
+            .active_vault_id
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        active.as_deref() == Some(vault_id.as_str())
+    };
+    let mut sessions = state
+        .sessions
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
+    sessions.remove(&vault_id);
+    drop(sessions);
+    if was_active {
+        let mut active = state
+            .active_vault_id
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        *active = None;
+        // Se houver outros cofres abertos, ativa o primeiro (ordem de inserção).
+        let next_id = {
+            let sessions = state
+                .sessions
+                .lock()
+                .map_err(|_| "Erro interno de estado.".to_string())?;
+            sessions.iter().next().map(|(id, _)| id.clone())
+        };
+        if let Some(id) = next_id {
+            state.set_active(&id)?;
+        }
+    }
+    Ok(())
+}
+
+/// Bloqueia um cofre específico pelo `id`.
+#[tauri::command]
+pub fn vault_lock_vault(
+    state: tauri::State<'_, AppState>,
+    vault_id: String,
+) -> Result<(), String> {
+    state.with_session_by_id(&vault_id, |session| {
+        session.key.password = Zeroizing::new(String::new());
+        session.key.keyfile = None;
+        session.db = None;
+        session.dirty = false;
+        Ok(())
+    })
+}
+
+/// Desbloqueia um cofre específico pelo `id` com a senha mestra fornecida.
+/// Nunca reutiliza material de chave que esteve em memória anteriormente.
+#[tauri::command]
+pub fn vault_unlock_vault(
+    state: tauri::State<'_, AppState>,
+    vault_id: String,
+    password: String,
+    keyfile_path: Option<String>,
+) -> Result<VaultInfo, String> {
+    let session_ref = state
+        .with_session_by_id_ref(&vault_id, |s| Ok((s.path.clone(), s.key.keyfile.as_ref().map(|v| (**v).clone()))))
+        .map_err(|e| format!("Sessão não encontrada: {}", e))?;
+
+    let (path, existing_keyfile) = session_ref;
+
+    // Construir material de chave do zero.
+    let keyfile_bytes = keyfile_path.as_deref().map(std::fs::read).transpose()
+        .map_err(|_| "Não foi possível ler o arquivo-chave.")?;
+    let material = crate::state::KeyMaterial {
+        password: Zeroizing::new(password),
+        keyfile: keyfile_bytes.map(Zeroizing::new).or(existing_keyfile.map(Zeroizing::new)),
+    };
+    material.to_database_key()?;
+
+    let db = open_database_at(&path, &material)?;
+
+    state.with_session_by_id(&vault_id, |session| {
+        session.key = material;
+        session.db = Some(db);
+        session.dirty = false;
+        Ok(vault_info_of(session))
+    })
+}
+
+/// Verifica se um caminho de arquivo já está aberto como cofre.
+#[tauri::command]
+pub fn vault_is_path_open(state: tauri::State<'_, AppState>, path: String) -> Result<bool, String> {
+    let sessions = state
+        .sessions
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
+    Ok(sessions.values().any(|s| s.path == PathBuf::from(&path)))
 }
 
 #[tauri::command]
@@ -638,35 +824,55 @@ pub fn vault_unlock(
     state: tauri::State<'_, AppState>,
     password: String,
 ) -> Result<VaultInfo, String> {
-    let mut guard = state
-        .session
-        .lock()
-        .map_err(|_| "Erro interno de estado.".to_string())?;
-    let session = guard
-        .as_mut()
-        .ok_or_else(|| "Nenhum cofre aberto.".to_string())?;
-    if !session.is_locked() {
-        return Ok(vault_info_of(session));
+    // Se já estiver desbloqueado, retorna info sem re-autenticar.
+    let already = state.with_session(|session| Ok(!session.is_locked()))?;
+    if already {
+        return state.with_session(|session| Ok(vault_info_of(session)));
     }
-    if !session.key.verify_password(&password) {
-        return Err("Senha incorreta. O cofre permanece bloqueado.".to_string());
-    }
-    let db = open_database_at(&session.path, &session.key)?;
-    session.db = Some(db);
-    session.file_fingerprint = file_fingerprint(&session.path);
-    session.dirty = false;
-    session.quick_failures = 0;
-    session.last_saved = file_modified_label(&session.path);
-    Ok(vault_info_of(session))
+
+    let session_ref = state.with_session(|session| Ok((session.path.clone(), session.key.keyfile.as_ref().map(|v| (**v).clone()))))?;
+    let (path, existing_keyfile) = session_ref;
+
+    // Construir material de chave do zero (nunca reutilizar material zeroizado).
+    let material = crate::state::KeyMaterial {
+        password: Zeroizing::new(password),
+        keyfile: existing_keyfile.map(Zeroizing::new),
+    };
+    material.to_database_key()?;
+    let db = open_database_at(&path, &material)?;
+
+    state.with_session(|session| {
+        session.key = material;
+        session.db = Some(db);
+        session.file_fingerprint = file_fingerprint(&session.path);
+        session.dirty = false;
+        session.quick_failures = 0;
+        session.last_saved = file_modified_label(&session.path);
+        Ok(vault_info_of(session))
+    })
 }
 
 #[tauri::command]
 pub fn vault_close(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    let mut guard = state
-        .session
+    let active_id = {
+        let active = state
+            .active_vault_id
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        active.clone()
+    };
+    if let Some(id) = active_id {
+        let mut sessions = state
+            .sessions
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        sessions.remove(&id);
+    }
+    let mut active = state
+        .active_vault_id
         .lock()
         .map_err(|_| "Erro interno de estado.".to_string())?;
-    *guard = None;
+    *active = None;
     Ok(())
 }
 
@@ -689,11 +895,15 @@ pub fn vault_save(
 
 #[tauri::command]
 pub fn vault_info(state: tauri::State<'_, AppState>) -> Result<VaultInfo, String> {
-    let guard = state
-        .session
+    let sessions = state
+        .sessions
         .lock()
         .map_err(|_| "Erro interno de estado.".to_string())?;
-    match guard.as_ref() {
+    let active_id = state
+        .active_vault_id
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
+    match active_id.as_ref().and_then(|id| sessions.get(id)) {
         Some(session) => Ok(vault_info_of(session)),
         None => Ok(VaultInfo {
             open: false,
@@ -963,23 +1173,27 @@ pub fn get_diagnostics(state: tauri::State<'_, AppState>) -> Diagnostics {
         groups: 0,
         has_keyfile: false,
     };
-    if let Ok(guard) = state.session.lock() {
-        if let Some(session) = guard.as_ref() {
-            d.vault_open = true;
-            d.locked = session.is_locked();
-            d.file_name = session
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string());
-            d.has_keyfile = session.key.keyfile.is_some();
-            if let Some(db) = &session.db {
-                let info = vault_info_of(session);
-                d.format_version = info.format_version;
-                d.kdf_label = info.kdf_label;
-                d.cipher_label = info.cipher_label;
-                d.compression_label = info.compression_label;
-                d.entries = db.num_entries();
-                d.groups = db.num_groups();
+    if let Ok(sessions) = state.sessions.lock() {
+        if let Ok(active_id) = state.active_vault_id.lock() {
+            if let Some(id) = active_id.as_ref() {
+                if let Some(session) = sessions.get(id) {
+                    d.vault_open = true;
+                    d.locked = session.is_locked();
+                    d.file_name = session
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string());
+                    d.has_keyfile = session.key.keyfile.is_some();
+                    if let Some(db) = &session.db {
+                        let info = vault_info_of(session);
+                        d.format_version = info.format_version;
+                        d.kdf_label = info.kdf_label;
+                        d.cipher_label = info.cipher_label;
+                        d.compression_label = info.compression_label;
+                        d.entries = db.num_entries();
+                        d.groups = db.num_groups();
+                    }
+                }
             }
         }
     }

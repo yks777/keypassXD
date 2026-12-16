@@ -16,13 +16,14 @@ import {
 import { icon } from "./js/icons.js";
 import { toast, toastError, hasOpenModal, closeTopModal, confirmDialog, openModal } from "./js/ui.js";
 import { renderDashboard } from "./js/dashboard.js";
-import { renderVaultPage, renderGroupTree, selectGroup, selectEntry, openEntryEditor } from "./js/vault.js";
+import { renderVaultPage, renderGroupTree, selectGroup, selectEntry, openEntryEditor, openGroupModal } from "./js/vault.js";
 import { renderGenerator } from "./js/generator.js";
 import { renderReports } from "./js/reports.js";
 import { renderBackup } from "./js/backup.js";
 import { renderSettings } from "./js/settings.js";
 import { renderHelp, renderAbout } from "./js/misc.js";
 import { showScreen, renderWelcome, renderLockScreen, renderOpenScreen, ensureVaultsDirConfigured, createVaultModal, openVaultModal } from "./js/welcome.js";
+import { init as cpInit, toggle as cpToggle } from "./js/command-palette.js";
 
 const contentEl = () => document.getElementById("page-content");
 const FLUSH_PAGES = new Set(["vault"]);
@@ -303,6 +304,11 @@ function bindShortcuts() {
     }
     if (!shellVisible || hasOpenModal()) return;
 
+    if (key === "k") {
+      e.preventDefault();
+      cpToggle();
+      return;
+    }
     if (key === "n" && !e.shiftKey) {
       e.preventDefault();
       if (S.page !== "vault") await navigate("vault");
@@ -572,6 +578,32 @@ async function boot() {
   bindVaultMenu();
   bindShortcuts();
 
+  cpInit({
+    onEntrySelect: async (entryId) => {
+      await navigate("vault", entryId);
+      selectEntry(entryId);
+    },
+    onAction: async (actionId) => {
+      switch (actionId) {
+        case "nav.vault": return navigate("vault");
+        case "nav.dashboard": return navigate("dashboard");
+        case "nav.generator": return navigate("generator");
+        case "nav.reports": return navigate("reports");
+        case "nav.backup": return navigate("backup");
+        case "nav.settings": return navigate("settings");
+        case "nav.help": return navigate("help");
+        case "nav.about": return navigate("about");
+        case "entry.new": return openEntryEditor(null, S.selectedGroupId);
+        case "group.new": return openGroupModal(null);
+        case "vault.lock": return lockVault();
+        case "vault.save": return manualSave();
+        case "vault.lockall": return invoke("secret_lock_all");
+        default: return;
+      }
+    },
+    isVaultUnlocked: () => !!S.vault?.open && !S.vault?.locked,
+  });
+
   document.querySelectorAll("[data-page]").forEach((btn) =>
     btn.addEventListener("click", () => navigate(btn.dataset.page))
   );
@@ -631,6 +663,20 @@ async function boot() {
   } else {
     await showInitialScreen();
   }
+  const bootError = document.getElementById("boot-error");
+  if (bootError) bootError.style.display = "none";
 }
 
-boot();
+boot().catch((err) => {
+  const content = document.getElementById("page-content");
+  if (content) {
+    content.style.display = "flex";
+    content.style.flexDirection = "column";
+    content.style.alignItems = "center";
+    content.style.justifyContent = "center";
+    content.style.height = "100vh";
+    content.style.padding = "24px";
+    content.style.textAlign = "center";
+    content.innerHTML = `<div style="max-width:460px"><div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:24px;color:var(--text)"><div style="font-size:13px;color:var(--text-3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px">Erro ao iniciar</div><div style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text)">O KeyPassXD não conseguiu iniciar a interface.</div><pre style="font-size:11.5px;font-family:var(--mono);color:var(--text-2);white-space:pre-wrap;word-break:break-word;line-height:1.5;background:var(--bg-2);border:1px solid var(--border-soft);border-radius:6px;padding:10px 12px;overflow:auto">${String(err ?? "").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre></div></div>`;
+  }
+});

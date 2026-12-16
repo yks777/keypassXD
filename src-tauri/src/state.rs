@@ -7,6 +7,7 @@
 //!   somente o material de chave para reabrir o arquivo mediante confirmação
 //!   da senha mestra no desbloqueio. "Fechar" descarta tudo.
 
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -52,8 +53,12 @@ impl KeyMaterial {
     }
 }
 
-/// Sessão de um cofre abierto.
-pub struct Session {
+/// Sessão de um cofre aberto. Cada cofre possui um identificador interno
+/// único (`id`) que permite operar sobre ele independentemente dos demais.
+pub struct VaultSession {
+    /// Identificador interno único (UUID). Usado para direcionar comandos
+    /// a um cofre específico quando vários estão abertos.
+    pub id: String,
     pub path: PathBuf,
     pub key: KeyMaterial,
     /// `None` enquanto o cofre está bloqueado.
@@ -61,15 +66,12 @@ pub struct Session {
     pub dirty: bool,
     pub last_saved: Option<String>,
     /// SHA-256 (hex) do arquivo em disco na abertura/no último salvamento.
-    /// `None` = cofre novo ainda não gravado (ou arquivo desconhecido).
-    /// Permite recusar salvar se outro programa/dispositivo alterou o
-    /// `.kdbx` enquanto ele estava aberto (ver `vault::save_session`).
     pub file_fingerprint: Option<String>,
     /// Tentativas falhas de desbloqueio rápido (PIN) nesta sessão bloqueada.
     pub quick_failures: u32,
 }
 
-impl Session {
+impl VaultSession {
     pub fn db(&self) -> Result<&Database, String> {
         self.db
             .as_ref()
@@ -85,32 +87,118 @@ impl Session {
     }
 }
 
-/// Estado gerenciado pelo Tauri.
+/// Estado gerenciado pelo Tauri. Suporta múltiplos cofres abertos
+/// simultaneamente, cada um com sessão e estado de bloqueio independentes.
 pub struct AppState {
-    pub session: Mutex<Option<Session>>,
+    pub sessions: Mutex<HashMap<String, VaultSession>>,
+    /// ID do cofre atualmente ativo na UI (operações sem `vault_id` alvo
+    /// este cofre, preservando compatibilidade com comandos existentes).
+    pub active_vault_id: Mutex<Option<String>>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            session: Mutex::new(None),
+            sessions: Mutex::new(HashMap::new()),
+            active_vault_id: Mutex::new(None),
         }
     }
 }
 
+/// Alias de compatibilidade: `Session` aponta para `VaultSession`.
+/// Comandos existentes que referenciam `Session` como tipo continuam
+/// funcionando (apenas sobre o cofre ativo).
+pub type Session = VaultSession;
+
 impl AppState {
+    /// Opera sobre o cofre ativo (compatibilidade com comandos existentes).
     pub fn with_session<R>(
         &self,
-        f: impl FnOnce(&mut Session) -> Result<R, String>,
+        f: impl FnOnce(&mut VaultSession) -> Result<R, String>,
     ) -> Result<R, String> {
         let mut guard = self
-            .session
+            .sessions
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        let active_id = self
+            .active_vault_id
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        let id = active_id
+            .as_ref()
+            .ok_or_else(|| "Nenhum cofre ativo. Abra ou selecione um cofre.".to_string())?;
+        let session = guard
+            .get_mut(id)
+            .ok_or_else(|| "Cofre ativo não encontrado na sessão.".to_string())?;
+        f(session)
+    }
+
+    /// Opera sobre um cofre específico pelo seu `id`.
+    pub fn with_session_by_id<R>(
+        &self,
+        vault_id: &str,
+        f: impl FnOnce(&mut VaultSession) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let mut guard = self
+            .sessions
             .lock()
             .map_err(|_| "Erro interno de estado.".to_string())?;
         let session = guard
-            .as_mut()
-            .ok_or_else(|| "Nenhum cofre aberto.".to_string())?;
+            .get_mut(vault_id)
+            .ok_or_else(|| format!("Cofre '{vault_id}' não encontrado."))?;
         f(session)
+    }
+
+    /// Operação de leitura sobre um cofre específico pelo `id`.
+    pub fn with_session_by_id_ref<R>(
+        &self,
+        vault_id: &str,
+        f: impl FnOnce(&VaultSession) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let guard = self
+            .sessions
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        let session = guard
+            .get(vault_id)
+            .ok_or_else(|| format!("Cofre '{vault_id}' não encontrado."))?;
+        f(session)
+    }
+
+    /// Lista os IDs dos cofres atualmente abertos.
+    pub fn list_open_vault_ids(&self) -> Vec<String> {
+        let guard = self
+            .sessions
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())
+            .unwrap();
+        guard.keys().cloned().collect()
+    }
+
+    /// Retorna o ID do cofre ativo, se houver.
+    pub fn active_id(&self) -> Option<String> {
+        self.active_vault_id
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or(None)
+    }
+
+    /// Define o cofre ativo. Retorna erro se o `vault_id` não estiver aberto.
+    pub fn set_active(&self, vault_id: &str) -> Result<(), String> {
+        let guard = self
+            .sessions
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        if !guard.contains_key(vault_id) {
+            return Err(format!("Cofre '{vault_id}' não está aberto."));
+        }
+        drop(guard);
+        let mut active = self
+            .active_vault_id
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
+        *active = Some(vault_id.to_string());
+        Ok(())
     }
 }
 
@@ -162,6 +250,27 @@ pub struct Settings {
     /// Espelho não sensível de que existe PIN rápido no keyring para o
     /// último cofre (a fonte de verdade é o próprio keyring do SO).
     pub quick_unlock_enabled: bool,
+    /// Fase 1 — integrações nativas.
+    /// SSH Agent habilitado.
+    pub ssh_agent_enabled: bool,
+    /// Exigir confirmação antes de carregar chave SSH.
+    pub ssh_confirm_on_load: bool,
+    /// Exigir confirmação para cada uso (assinatura) da chave SSH.
+    pub ssh_confirm_on_use: bool,
+    /// Segundos de uso sem confirmação após carregar.
+    pub ssh_allow_unconfirmed_secs: u64,
+    /// Exigir senha mestra para operações sensíveis de SSH.
+    pub ssh_require_master_password: bool,
+    /// Secreto Service (Linux) habilitado.
+    pub secret_service_enabled: bool,
+    /// Iniciar o serviço Secret Service automaticamente.
+    pub secret_service_auto_start: bool,
+    /// Exigir aprovação para cada acesso ao segredo.
+    pub secret_service_require_approval: bool,
+    /// Hardware keys habilitadas.
+    pub hardware_keys_enabled: bool,
+    /// Exigir dispositivo físico para desbloquear o cofre.
+    pub hardware_keys_required: bool,
 }
 
 impl Default for Settings {
@@ -189,6 +298,17 @@ impl Default for Settings {
             close_to_tray: false,
             theme: "dark".to_string(),
             quick_unlock_enabled: false,
+            // Fase 1 — padrões seguros (desligado até o usuário ativar).
+            ssh_agent_enabled: false,
+            ssh_confirm_on_load: true,
+            ssh_confirm_on_use: false,
+            ssh_allow_unconfirmed_secs: 300,
+            ssh_require_master_password: true,
+            secret_service_enabled: false,
+            secret_service_auto_start: false,
+            secret_service_require_approval: true,
+            hardware_keys_enabled: false,
+            hardware_keys_required: false,
         }
     }
 }

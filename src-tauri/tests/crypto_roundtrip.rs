@@ -83,6 +83,7 @@ fn crypto_roundtrip_preserves_secrets_and_hides_them() {
     let path = temp_path("roundtrip");
     let db = build_db();
     let mut session = Session {
+        id: "test".to_string(),
         path: path.clone(),
         key: vault::build_key_material("correta-123", None).expect("material"),
         db: Some(db),
