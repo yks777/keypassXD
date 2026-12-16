@@ -66,9 +66,7 @@ pub fn phrase_status(raw: &str) -> PhraseStatus {
             .iter()
             .all(|w| index.contains_key(w.to_ascii_lowercase().as_str()));
     let ok_count = count_ok(words.len());
-    let checksum_ok = ok_count
-        && known_words
-        && checksum_valid(&words, index);
+    let checksum_ok = ok_count && known_words && checksum_valid(&words, index);
     PhraseStatus {
         word_count: words.len(),
         count_ok: ok_count,
@@ -276,7 +274,10 @@ mod tests {
         let corrupt = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
         let err = validate_for_save(&input(corrupt)).unwrap_err();
         assert!(err.starts_with(UNVERIFIED_PHRASE_PREFIX), "erro: {}", err);
-        assert!(!err.contains("abandon abandon abandon"), "erro ecoou a frase");
+        assert!(
+            !err.contains("abandon abandon abandon"),
+            "erro ecoou a frase"
+        );
         let mut ok = input(&format!("  {}\n", corrupt.replace(' ', "  ")));
         ok.allow_unverified_phrase = true;
         let normalized = validate_for_save(&ok).expect("com override deve salvar");

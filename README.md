@@ -11,7 +11,11 @@ Gerenciador de senhas **100% local e offline**, para Linux, compatível com banc
 - **TOTP (2FA)** — segredo em campo protegido `otp` (formato otpauth:// do KeePassXC), código ao vivo com temporizador e QR Code local.
 - **Dashboard e relatórios** — estatísticas reais do cofre; senhas fracas, repetidas/semelhantes, antigas, expiradas e entradas incompletas, calculados localmente.
 - **Backup e restauração** — cópias KDBX criptografadas, backup automático configurável, exportação KDBX/CSV/XML (CSV/XML com confirmação explícita, pois são texto puro) e importação de KDBX/CSV/XML.
-- **Segurança de sessão** — bloqueio manual e automático (inatividade, minimizar, perder o foco), limpeza automática da área de transferência, gravação atômica (nunca corrompe o arquivo em caso de interrupção).
+- **Segurança de sessão** — bloqueio manual e automático (inatividade, minimizar, perder o foco), limpeza automática da área de transferência (comparação por hash), gravação atômica (nunca corrompe o arquivo em caso de interrupção) e recusa de salvamento se o `.kdbx` mudou em disco.
+- **Desktop Linux** — ícone na bandeja (tray) com bloquear/sair, instância única, opção de fechar para a bandeja, tema escuro/claro/sistema, **PIN rápido opt-in** via cofre de chaves do sistema (Secret Service; desligado por padrão, 5 erros exigem a senha mestra).
+- **Banco de dados** — configurações atuais de KDF/cifra à mostra, benchmark de Argon2id (~1s) com ajuste em um clique, troca dos parâmetros de KDF salvando o cofre, diagnóstico sem segredos para suporte e folha de emergência imprimível.
+- **Extensão Chromium (somente leitura)** — sidepanel que acessa os cofres da mesma pasta `keypassxd/` sem abrir o app: dropdown de `.kdbx`, senha mestra/arquivo-chave, busca, copiar/revelar senha e TOTP 2FA. 100% local, sem rede (`extension/`).
+- **Busca avançada** — operadores `tag:`, `type:`, `fav:true`, `has:totp` e `updated:>AAAA-MM-DD` combinados com texto livre; pré-visualização local de anexos de imagem/texto e QR Code de rede Wi-Fi para entradas do tipo Wi-Fi.
 
 ## Tecnologias
 

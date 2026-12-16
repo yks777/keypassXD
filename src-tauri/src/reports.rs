@@ -147,7 +147,8 @@ pub fn analyze(db: &Database) -> Analysis {
     }
     // Senhas semelhantes: mesmo núcleo com valores distintos (ex.: Senha2024 / senha2025).
     for group in core_owners.values() {
-        let distinct: std::collections::HashSet<&str> = group.iter().map(|(pw, _)| pw.as_str()).collect();
+        let distinct: std::collections::HashSet<&str> =
+            group.iter().map(|(pw, _)| pw.as_str()).collect();
         if group.len() > 1 && distinct.len() > 1 {
             for (_, item) in group {
                 if !reused.iter().any(|r| r.entry_id == item.entry_id) {

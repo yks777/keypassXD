@@ -23,6 +23,29 @@ import { toast, toastError, openModal, confirmDialog, errorBoxHtml, showFormErro
 const root = () => S.tree;
 const vaultEl = () => document.getElementById("vault-page-root");
 
+let revealHideTimer = null;
+function scheduleRevealAutoHide() {
+  if (revealHideTimer) clearTimeout(revealHideTimer);
+  revealHideTimer = setTimeout(() => {
+    revealHideTimer = null;
+    if (S.detailPassword != null || S.detailRecoveryPhrase != null || S.detailWalletPassphrase != null) {
+      S.detailPassword = null;
+      S.detailRecoveryPhrase = null;
+      S.detailWalletPassphrase = null;
+      renderDetail();
+    }
+  }, 15000);
+}
+function cancelRevealAutoHide() {
+  if (revealHideTimer) {
+    clearTimeout(revealHideTimer);
+    revealHideTimer = null;
+  }
+}
+function wifiQrEscape(v) {
+  return String(v || "").replace(/([\\;,:"'])/g, "\\$1");
+}
+
 export async function renderVaultPage(container) {
   container.innerHTML = `
     <div class="vault-layout" id="vault-layout">
@@ -307,6 +330,7 @@ export async function selectEntry(entryId) {
 
 /** Fecha o painel de detalhes e devolve a largura total à lista. */
 export function deselectEntry() {
+  cancelRevealAutoHide();
   S.selectedEntryId = null;
   S.detail = null;
   S.detailPassword = null;
@@ -423,6 +447,16 @@ function renderDetail() {
     )
     .join("");
 
+  const wifiSectionHtml =
+    d.entry_type === "wifi"
+      ? `<div class="detail-section">
+          <h4>${icon("wifi", "sm")} Rede Wi-Fi</h4>
+          <p class="small muted">Gere um QR Code para compartilhar esta rede (SSID = usuário, senha = senha da entrada). Ele aparece na tela só após o clique.</p>
+          <button class="btn sm" id="wifi-qr-btn" style="margin-top:8px">${icon("qr-code", "sm")} Mostrar QR da rede</button>
+          <div id="wifi-qr-slot" style="margin-top:10px"></div>
+        </div>`
+      : "";
+
   pane.classList.add("open");
   pane.innerHTML = `
     <div class="detail-head">
@@ -454,6 +488,7 @@ function renderDetail() {
         ${fieldsHtml}
       </div>
       ${cryptoSectionHtml}
+      ${wifiSectionHtml}
       ${d.notes ? `<div class="detail-section"><h4>Observações</h4><div class="notes-box">${escapeHtml(d.notes)}</div></div>` : ""}
 
       ${isCrypto ? "" : `<div class="detail-section">
@@ -476,6 +511,7 @@ function renderDetail() {
               <div class="attach-row">
                 ${icon("paperclip")}
                 <span class="a-main"><span class="a-name">${escapeHtml(a.name)}</span><br><span class="a-sub">${bytesLabel(a.size)}</span></span>
+                <button class="icon-btn" data-att-preview="${escapeHtml(a.name)}" title="Pré-visualizar">${icon("eye")}</button>
                 <button class="icon-btn" data-att-save="${escapeHtml(a.name)}" title="Salvar cópia">${icon("download")}</button>
                 <button class="icon-btn" data-att-del="${escapeHtml(a.name)}" title="Remover anexo">${icon("trash-2")}</button>
               </div>`
@@ -525,9 +561,11 @@ function bindDetailEvents(pane, d) {
   pane.querySelector("[data-detail-reveal]")?.addEventListener("click", async () => {
     if (S.detailPassword != null) {
       S.detailPassword = null;
+      cancelRevealAutoHide();
     } else {
       try {
         S.detailPassword = await invoke("entry_password", { entryId: d.id });
+        scheduleRevealAutoHide();
       } catch (err) {
         toastError(err);
         return;
@@ -541,6 +579,8 @@ function bindDetailEvents(pane, d) {
       const key = kind === "phrase" ? "detailRecoveryPhrase" : "detailWalletPassphrase";
       try {
         S[key] = S[key] != null ? null : await invoke("entry_crypto_secret", { entryId: d.id, kind });
+        if (S[key] != null) scheduleRevealAutoHide();
+        else cancelRevealAutoHide();
       } catch (err) {
         toastError(err);
         return;
@@ -669,6 +709,47 @@ function bindDetailEvents(pane, d) {
     })
   );
   pane.querySelector("#history-open")?.addEventListener("click", () => openHistoryModal(d));
+  pane.querySelector("#wifi-qr-btn")?.addEventListener("click", async (ev) => {
+    const slot = pane.querySelector("#wifi-qr-slot");
+    const btn = ev.currentTarget;
+    if (!slot) return;
+    setButtonLoading(btn, true, "Gerando…");
+    try {
+      const pw = await invoke("entry_password", { entryId: d.id });
+      const payload = `WIFI:T:WPA;S:${wifiQrEscape(d.username)};P:${wifiQrEscape(pw)};;`;
+      const svg = await invoke("qr_svg", { text: payload });
+      slot.innerHTML = `<div class="qr-box">${svg}</div><p class="small dim" style="margin-top:8px">Aponte a câmera do celular para conectar. Feche o painel ao terminar.</p>`;
+    } catch (err) {
+      toastError(err, "Não foi possível gerar o QR da rede");
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  });
+  pane.querySelectorAll("[data-att-preview]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      try {
+        const att = await invoke("attachment_content", { entryId: d.id, name: btn.dataset.attPreview });
+        const dataUrl = `data:${att.mime};base64,${att.data_base64}`;
+        let body;
+        if (att.mime.startsWith("image/")) {
+          body = `<img src="${dataUrl}" alt="${escapeHtml(att.name)}" style="max-width:100%;height:auto;display:block">`;
+        } else {
+          const bin = atob(att.data_base64);
+          const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+          const text = new TextDecoder().decode(bytes);
+          body = `<div class="notes-box" style="white-space:pre-wrap;word-break:break-word;max-height:60vh;overflow:auto">${escapeHtml(text)}</div>`;
+        }
+        openModal({
+          title: att.name,
+          wide: true,
+          bodyHTML: body,
+          actions: [{ id: "close", label: "Fechar", kind: "ghost" }],
+        });
+      } catch (err) {
+        toastError(err, "Não foi possível pré-visualizar o anexo");
+      }
+    })
+  );
 }
 
 async function startTotpTicker(pane, entryId) {
@@ -944,6 +1025,21 @@ export async function openEntryEditor(entryId, presetGroupId) {
       return;
     }
   }
+  // Senha e segredo TOTP nunca vêm no detalhe: buscar sob demanda. Se a
+  // busca falhar, não abrir o editor com campos vazios (salvar apagaria).
+  let editorPassword = "";
+  let editorOtp = "";
+  if (detail) {
+    try {
+      [editorPassword, editorOtp] = await Promise.all([
+        invoke("entry_password", { entryId }),
+        invoke("entry_otp", { entryId }),
+      ]);
+    } catch (err) {
+      toastError(err, "Não foi possível carregar os segredos da entrada");
+      return;
+    }
+  }
   const groupId = detail?.group_id || presetGroupId || S.selectedGroupId || S.tree?.id;
   const isCryptoInitial = detail?.entry_type === "crypto";
   const pubVal = (name) => detail?.fields?.find((f) => f.name === name)?.value || "";
@@ -980,7 +1076,7 @@ export async function openEntryEditor(entryId, presetGroupId) {
       </div>
       <div class="field"><label id="ed-password-label">Senha</label>
         <div class="password-field-row">
-          <input class="input" id="ed-password" type="password" value="${escapeHtml(detail?.password || "")}" autocomplete="new-password">
+          <input class="input" id="ed-password" type="password" value="${escapeHtml(editorPassword)}" autocomplete="new-password">
           <button type="button" class="btn" id="ed-pass-eye" title="Mostrar/ocultar senha">${icon("eye")}</button>
           <button type="button" class="btn" id="ed-pass-gen" title="Gerar senha segura">${icon("dices")}</button>
           <button type="button" class="btn" id="ed-pass-copy" title="Copiar senha">${icon("copy")}</button>
@@ -1015,7 +1111,7 @@ export async function openEntryEditor(entryId, presetGroupId) {
       <div class="field"><label>Observações</label><textarea class="input" id="ed-notes">${escapeHtml(detail?.notes || "")}</textarea></div>
       <div class="grid-2">
         <div class="field"><label>Tags (separadas por vírgula)</label><input class="input" id="ed-tags" value="${escapeHtml((detail?.tags || []).join(", "))}"></div>
-        <div class="field" id="ed-otp-field"><label>Código 2FA — URL otpauth:// ou segredo (opcional)</label><input class="input mono" id="ed-otp" value="${escapeHtml(detail?.otp || "")}" placeholder="otpauth://totp/…"></div>
+        <div class="field" id="ed-otp-field"><label>Código 2FA — URL otpauth:// ou segredo (opcional)</label><input class="input mono" id="ed-otp" value="${escapeHtml(editorOtp)}" placeholder="otpauth://totp/…"></div>
       </div>
       <div class="row" style="margin-bottom:16px;flex-wrap:wrap">
         <label class="row" style="cursor:pointer"><input type="checkbox" id="ed-favorite" ${detail?.favorite ? "checked" : ""}> <span>Adicionar aos favoritos</span></label>
@@ -1070,7 +1166,7 @@ export async function openEntryEditor(entryId, presetGroupId) {
             expires: q("#ed-expires").checked,
             expiry: q("#ed-expiry").value ? `${q("#ed-expiry").value}:00` : null,
             iconBuiltin: q("#ed-icon").value === "" ? null : Number(q("#ed-icon").value),
-            otp: isCrypto ? detail?.otp || "" : q("#ed-otp").value,
+            otp: isCrypto ? editorOtp : q("#ed-otp").value,
             fields: readRows("fields"),
             customData: readRows("customData"),
             crypto: isCrypto
@@ -1162,7 +1258,7 @@ export async function openEntryEditor(entryId, presetGroupId) {
         clearTimeout(debounce);
         debounce = setTimeout(() => updateEditorStrength(overlay, e.target.value), 350);
       });
-      if (detail?.password) updateEditorStrength(overlay, detail.password);
+      if (editorPassword) updateEditorStrength(overlay, editorPassword);
       const typeSel = overlay.querySelector("#ed-type");
       const applyTypeMode = () => {
         const isCrypto = typeSel.value === "crypto";

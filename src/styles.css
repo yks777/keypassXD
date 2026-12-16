@@ -47,6 +47,27 @@
   --transition: 160ms ease;
 }
 
+:root[data-theme="light"] {
+  --bg: #f4f4f4;
+  --bg-2: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f0f0f0;
+  --surface-3: #e8e8e8;
+  --border: #cfcfcf;
+  --border-soft: #e3e3e3;
+  --text: #111111;
+  --text-2: #555555;
+  --text-3: #8a8a8a;
+  --disabled: #bbbbbb;
+  --hover: #ececec;
+  --selected: #e0e0e0;
+  --focus: #9a9a9a;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.08);
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.10);
+}
+:root[data-theme="light"] .icon { filter: none; opacity: 0.75; }
+:root[data-theme="light"] .logo-img { filter: invert(1); }
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body { height: 100%; }
@@ -278,8 +299,8 @@ h2.section-title:first-child { margin-top: 0; }
 .input:focus { border-color: #4d4d4d; box-shadow: 0 0 0 3px rgba(255,255,255,0.07); }
 textarea.input { resize: vertical; min-height: 76px; line-height: 1.55; }
 select.input { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a0a0a0' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; padding-right: 34px; }
-input[type="checkbox"], input[type="radio"] { accent-color: #ffffff; width: 16px; height: 16px; flex: none; }
-input[type="range"] { accent-color: #e8e8e8; width: 100%; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--text); width: 16px; height: 16px; flex: none; }
+input[type="range"] { accent-color: var(--text-3); width: 100%; }
 
 .input-group { display: flex; gap: 8px; }
 .input-group .input { flex: 1; min-width: 0; }
@@ -411,7 +432,7 @@ table.table tbody tr:hover td { background: var(--bg-2); }
 
 .form-error {
   display: none; gap: 10px; align-items: flex-start;
-  border: 1px solid var(--border); border-left: 3px solid #ffffff;
+  border: 1px solid var(--border); border-left: 3px solid var(--text);
   background: var(--surface); border-radius: var(--radius-sm);
   padding: 12px 14px; font-size: 13px; margin-bottom: 16px;
 }
@@ -536,7 +557,7 @@ table.table tbody tr:hover td { background: var(--bg-2); }
 .entry-row .e-sub { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
 .entry-row .e-actions { display: none; gap: 2px; }
 .entry-row:hover .e-actions, .entry-row.active .e-actions { display: flex; }
-.fav-star { color: #fff; }
+.fav-star { color: var(--text); }
 .fav-star .icon { opacity: 1; }
 
 /* Painel de detalhes: oculto até uma entrada ser selecionada.
@@ -626,7 +647,7 @@ table.table tbody tr:hover td { background: var(--bg-2); }
   white-space: nowrap; display: inline-flex; gap: 8px; align-items: center;
 }
 .tab:hover { color: var(--text); }
-.tab.active { color: var(--text); border-bottom-color: #fff; }
+.tab.active { color: var(--text); border-bottom-color: var(--text); }
 
 .generator-output {
   border: 1px solid var(--border); background: var(--surface);
@@ -670,12 +691,25 @@ table.table tbody tr:hover td { background: var(--bg-2); }
 
 .spinner {
   width: 16px; height: 16px; border-radius: 50%; flex: none;
-  border: 2px solid #3a3a3a; border-top-color: #fff;
+  border: 2px solid #3a3a3a; border-top-color: var(--text);
   animation: spin 700ms linear infinite; display: inline-block;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* Folha de emergência (imprimível) */
+.emergency-sheet { color: var(--text); }
+.emergency-line { border-bottom: 1px solid var(--border); height: 30px; margin-top: 4px; }
+@media print {
+  body * { visibility: hidden; }
+  .emergency-sheet, .emergency-sheet * { visibility: visible; }
+  .emergency-sheet {
+    position: absolute; inset: 24px auto auto 24px; right: 24px;
+    color: #000; background: #fff;
+  }
+  .emergency-sheet .muted { color: #444; }
+}
 
 @media (max-width: 860px) {
   .sidebar { width: var(--sidebar-w-collapsed); }

@@ -40,6 +40,29 @@ echo "==> Dependências Rust com rede em runtime?"
 echo "    (nenhuma crate do KeyPassXD abre sockets; HTTP só existiria via features não habilitadas)"
 grep -n "reqwest\|ureq\|hyper\|tokio" src-tauri/Cargo.toml || echo "OK: nenhuma crate HTTP no Cargo.toml."
 
+echo "==> Extensão do navegador (extension/): sem rede, sem acesso a sites…"
+for pat in 'XMLHttpRequest' 'WebSocket' 'EventSource' 'sendBeacon'; do
+  if grep -RIn "$pat" extension/src --include='*.js' >/dev/null 2>&1; then
+    echo "ERRO: padrão de rede '$pat' encontrado em extension/src."
+    fail=1
+  fi
+done
+if grep -RInE "fetch\(" extension/src --include='*.js' >/dev/null 2>&1; then
+  echo "ERRO: fetch() encontrado em extension/src."
+  fail=1
+fi
+for m in extension/manifests/*.json; do
+  if grep -q 'host_permissions' "$m"; then
+    echo "ERRO: $m declara host_permissions (a extensão não acessa sites)."
+    fail=1
+  fi
+  if grep -qE 'https?://' "$m"; then
+    echo "ERRO: $m referencia URL remota."
+    fail=1
+  fi
+done
+echo "OK: extensão sem padrões de rede e sem host_permissions (se nada acima)."
+
 if [ "$fail" -ne 0 ]; then
   echo ""
   echo "RESULTADO: FALHOU — corrija os itens acima."

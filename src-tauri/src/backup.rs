@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::dto::{parse_time, FieldDto};
 use crate::entries::{find_or_create_group_path, insert_deep_entry, DeepEntry};
-use crate::state::{load_settings, read_keyfile, store_settings, AppState, BackupRecord};
+use crate::state::{load_settings, read_keyfile, store_settings, AppState, BackupRecord, Session};
 use crate::vault;
 
 fn now_label() -> String {
@@ -82,11 +82,7 @@ pub fn maybe_auto_backup(app: &tauri::AppHandle, state: &AppState) {
     if !due {
         return;
     }
-    let file_name = format!(
-        "KeyPassXD-{}-{}.kdbx",
-        stem,
-        now.format("%Y%m%d-%H%M%S")
-    );
+    let file_name = format!("KeyPassXD-{}-{}.kdbx", stem, now.format("%Y%m%d-%H%M%S"));
     let dest = dir.join(file_name);
     let bytes = match std::fs::read(&path) {
         Ok(b) => b,
@@ -159,34 +155,43 @@ pub fn restore_backup(
     src_path: String,
 ) -> Result<(), String> {
     let src = PathBuf::from(&src_path);
-    let bytes = std::fs::read(&src)
-        .map_err(|_| "Não foi possível ler o arquivo de backup.".to_string())?;
+    let bytes =
+        std::fs::read(&src).map_err(|_| "Não foi possível ler o arquivo de backup.".to_string())?;
     // Valida o cabeçalho antes de tocar no cofre atual.
     match keepass::Database::get_version(&mut std::io::Cursor::new(bytes.clone())) {
         Ok(_) => {}
         Err(_) => return Err("O arquivo selecionado não é um banco KDBX válido.".to_string()),
     }
-    state.with_session(|session| {
-        if session.is_locked() {
-            return Err("Desbloqueie o cofre para restaurar um backup.".to_string());
-        }
-        // Cópia preventiva do banco atual.
-        if session.path.exists() {
-            let current = std::fs::read(&session.path)
-                .map_err(|_| "Não foi possível ler o cofre atual.".to_string())?;
-            let bak = session.path.with_extension("pre-restore.kdbx.bak");
-            vault::atomic_write(&bak, &current)?;
-        }
-        vault::atomic_write(&session.path, &bytes)?;
-        // Reabre com a chave atual e substitui o banco em memória somente se
-        // a nova leitura for bem-sucedida.
-        let db = vault::open_database_at(&session.path, &session.key)?;
-        session.db = Some(db);
-        session.dirty = false;
-        session.last_saved = Some(now_label());
-        Ok(())
-    })?;
+    state.with_session(|session| restore_backup_bytes(session, &bytes))?;
     let _ = app;
+    Ok(())
+}
+
+/// Núcleo do restore (sem Tauri, testável): valida o backup **em memória**
+/// com a chave atual antes de tocar em qualquer arquivo. Só depois guarda a
+/// cópia preventiva, grava atomicamente e troca o banco em memória.
+pub fn restore_backup_bytes(session: &mut Session, bytes: &[u8]) -> Result<(), String> {
+    if session.is_locked() {
+        return Err("Desbloqueie o cofre para restaurar um backup.".to_string());
+    }
+    let restored_db = vault::open_database_from_bytes(bytes, &session.key).map_err(|_| {
+        "Este backup não abre com a senha mestra/arquivo-chave atual. \
+         Nada foi alterado. Se a senha mudou desde o backup, restaure as \
+         credenciais originais antes de tentar de novo."
+            .to_string()
+    })?;
+    // Cópia preventiva do banco atual.
+    if session.path.exists() {
+        let current = std::fs::read(&session.path)
+            .map_err(|_| "Não foi possível ler o cofre atual.".to_string())?;
+        let bak = session.path.with_extension("pre-restore.kdbx.bak");
+        vault::atomic_write(&bak, &current)?;
+    }
+    vault::atomic_write(&session.path, bytes)?;
+    session.db = Some(restored_db);
+    session.file_fingerprint = Some(vault::fingerprint_bytes(bytes));
+    session.dirty = false;
+    session.last_saved = Some(now_label());
     Ok(())
 }
 
@@ -206,11 +211,7 @@ fn group_path_names(group: &GroupRef<'_>) -> Vec<String> {
     let db = group.database();
     let mut names = Vec::new();
     let mut current_id = group.id();
-    loop {
-        let g = match db.group(current_id) {
-            Some(g) => g,
-            None => break,
-        };
+    while let Some(g) = db.group(current_id) {
         match g.parent() {
             Some(parent) => {
                 names.push(g.name.clone());
@@ -224,10 +225,7 @@ fn group_path_names(group: &GroupRef<'_>) -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn export_csv(
-    state: tauri::State<'_, AppState>,
-    dest_path: String,
-) -> Result<usize, String> {
+pub fn export_csv(state: tauri::State<'_, AppState>, dest_path: String) -> Result<usize, String> {
     let text = state.with_session(|session| {
         let db = session.db()?;
         let mut out = String::from("Group,Title,UserName,Password,URL,Notes,Tags\n");
@@ -323,10 +321,7 @@ fn xml_group(group: &GroupRef<'_>, indent: usize, out: &mut String) {
 }
 
 #[tauri::command]
-pub fn export_xml(
-    state: tauri::State<'_, AppState>,
-    dest_path: String,
-) -> Result<usize, String> {
+pub fn export_xml(state: tauri::State<'_, AppState>, dest_path: String) -> Result<usize, String> {
     let (text, count) = state.with_session(|session| {
         let db = session.db()?;
         let mut out = String::from(
@@ -341,10 +336,7 @@ pub fn export_xml(
 }
 
 #[tauri::command]
-pub fn export_kdbx(
-    state: tauri::State<'_, AppState>,
-    dest_path: String,
-) -> Result<(), String> {
+pub fn export_kdbx(state: tauri::State<'_, AppState>, dest_path: String) -> Result<(), String> {
     let bytes = state.with_session(|session| {
         if session.is_locked() {
             return Err("O cofre está bloqueado.".to_string());
@@ -416,14 +408,24 @@ fn header_index(headers: &[String], candidates: &[&str]) -> Option<usize> {
     })
 }
 
+const MAX_IMPORT_TEXT_BYTES: u64 = 64 * 1024 * 1024;
+
+fn read_import_text(path: &str, label: &str) -> Result<String, String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|_| format!("Não foi possível ler o arquivo {label}.").to_string())?;
+    if meta.len() > MAX_IMPORT_TEXT_BYTES {
+        return Err(format!("Arquivo {label} maior que 64 MiB."));
+    }
+    std::fs::read_to_string(path).map_err(|_| format!("Não foi possível ler o arquivo {label}."))
+}
+
 #[tauri::command]
 pub fn import_csv(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     path: String,
 ) -> Result<ImportResult, String> {
-    let text = std::fs::read_to_string(&path)
-        .map_err(|_| "Não foi possível ler o arquivo CSV.".to_string())?;
+    let text = read_import_text(&path, "CSV")?;
     let rows = parse_csv(&text);
     if rows.is_empty() {
         return Err("Arquivo CSV vazio.".to_string());
@@ -431,10 +433,23 @@ pub fn import_csv(
     let headers = rows[0].clone();
     let idx_group = header_index(&headers, &["group", "grupo"]);
     let idx_title = header_index(&headers, &["title", "título", "titulo", "nome"]);
-    let idx_user = header_index(&headers, &["username", "user name", "usuário", "usuario", "login"]);
+    let idx_user = header_index(
+        &headers,
+        &["username", "user name", "usuário", "usuario", "login"],
+    );
     let idx_pass = header_index(&headers, &["password", "senha"]);
     let idx_url = header_index(&headers, &["url", "site", "link"]);
-    let idx_notes = header_index(&headers, &["notes", "observações", "observacoes", "notas", "comentários", "comentarios"]);
+    let idx_notes = header_index(
+        &headers,
+        &[
+            "notes",
+            "observações",
+            "observacoes",
+            "notas",
+            "comentários",
+            "comentarios",
+        ],
+    );
     let idx_tags = header_index(&headers, &["tags", "etiquetas"]);
     let has_header = idx_title.is_some() || idx_user.is_some() || idx_pass.is_some();
 
@@ -466,7 +481,7 @@ pub fn import_csv(
                     row.get(4).cloned().unwrap_or_default(),
                     row.get(5).cloned().unwrap_or_default(),
                     String::new(),
-                    row.get(0).cloned().unwrap_or_default(),
+                    row.first().cloned().unwrap_or_default(),
                 )
             };
             if title.trim().is_empty() && username.trim().is_empty() && password.is_empty() {
@@ -535,9 +550,22 @@ fn parse_xml_dom(text: &str) -> Result<DomNode, String> {
         name: "#document".to_string(),
         ..Default::default()
     }];
+    // Limites contra arquivos hostis: profundidade e total de nós. Sem eles,
+    // um XML profundamente aninhado estouraria a pilha nas conversões
+    // recursivas (e panic=abort derruba o processo).
+    const MAX_DEPTH: usize = 256;
+    const MAX_NODES: usize = 1_000_000;
+    let mut node_count: usize = 0;
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
+                node_count += 1;
+                if node_count > MAX_NODES {
+                    return Err("XML excede o limite de 1 milhão de nós.".to_string());
+                }
+                if stack.len() > MAX_DEPTH {
+                    return Err("XML excede a profundidade máxima de 256.".to_string());
+                }
                 let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 let mut attrs = HashMap::new();
                 for attr in e.attributes().flatten() {
@@ -553,6 +581,10 @@ fn parse_xml_dom(text: &str) -> Result<DomNode, String> {
                 });
             }
             Ok(Event::Empty(e)) => {
+                node_count += 1;
+                if node_count > MAX_NODES {
+                    return Err("XML excede o limite de 1 milhão de nós.".to_string());
+                }
                 let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 let mut attrs = HashMap::new();
                 for attr in e.attributes().flatten() {
@@ -570,7 +602,7 @@ fn parse_xml_dom(text: &str) -> Result<DomNode, String> {
                 }
             }
             Ok(Event::Text(e)) => {
-                let text = e.unescape().map(|c| c.to_string()).unwrap_or_default();
+                let text = e.xml10_content().map(|c| c.to_string()).unwrap_or_default();
                 if let Some(top) = stack.last_mut() {
                     top.text.push_str(&text);
                 }
@@ -591,7 +623,7 @@ fn parse_xml_dom(text: &str) -> Result<DomNode, String> {
     Ok(stack.into_iter().next().unwrap_or_default())
 }
 
-fn child_text<'a>(node: &'a DomNode, name: &str) -> String {
+fn child_text(node: &DomNode, name: &str) -> String {
     node.children
         .iter()
         .find(|c| c.name == name)
@@ -707,8 +739,7 @@ pub fn import_xml(
     state: tauri::State<'_, AppState>,
     path: String,
 ) -> Result<ImportResult, String> {
-    let text = std::fs::read_to_string(&path)
-        .map_err(|_| "Não foi possível ler o arquivo XML.".to_string())?;
+    let text = read_import_text(&path, "XML")?;
     let doc = parse_xml_dom(&text)?;
     // Raiz KeePassFile > Root > Group
     let root_group = doc
@@ -717,7 +748,9 @@ pub fn import_xml(
         .find(|c| c.name == "KeePassFile")
         .and_then(|f| f.children.iter().find(|c| c.name == "Root"))
         .and_then(|r| r.children.iter().find(|c| c.name == "Group"))
-        .ok_or_else(|| "Estrutura XML não reconhecida (esperado KeePassFile/Root/Group).".to_string())?
+        .ok_or_else(|| {
+            "Estrutura XML não reconhecida (esperado KeePassFile/Root/Group).".to_string()
+        })?
         .clone_root_group();
     let result = state.with_session(|session| {
         let db = session.db_mut()?;
@@ -784,4 +817,22 @@ pub fn import_kdbx(
 #[allow(dead_code)]
 fn _unused_reader(r: BufReader<std::fs::File>) -> BufReader<std::fs::File> {
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xml_depth_and_node_limits() {
+        let shallow = "<a><b>x</b></a>";
+        assert!(parse_xml_dom(shallow).is_ok());
+
+        let deep = "<a>".repeat(300) + &"</a>".repeat(300);
+        let err = parse_xml_dom(&deep).expect_err("profundidade acima do limite");
+        assert!(err.contains("profundidade"), "erro: {err}");
+
+        let wide = format!("<a>{}</a>", "<b/>".repeat(10));
+        assert!(parse_xml_dom(&wide).is_ok());
+    }
 }

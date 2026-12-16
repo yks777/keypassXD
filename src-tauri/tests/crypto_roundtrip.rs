@@ -5,20 +5,25 @@ use std::path::PathBuf;
 
 use keepass::db::{fields, CustomDataItem, CustomDataValue, Times};
 use keypassxd_lib::dto::{
-    detail_of, summary_of, ENTRY_TYPE_KEY, CRYPTO_NETWORK_KEY, CRYPTO_PASSPHRASE_KEY,
-    CRYPTO_PUBLIC_ADDRESS_KEY, CRYPTO_RECOVERY_PHRASE_KEY,
+    detail_of, summary_of, CRYPTO_NETWORK_KEY, CRYPTO_PASSPHRASE_KEY, CRYPTO_PUBLIC_ADDRESS_KEY,
+    CRYPTO_RECOVERY_PHRASE_KEY, ENTRY_TYPE_KEY,
 };
 use keypassxd_lib::entries::{entry_matches_query, insert_deep_entry, snapshot_entry};
 use keypassxd_lib::reports::analyze;
 use keypassxd_lib::state::Session;
 use keypassxd_lib::vault;
 
-const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const PHRASE: &str =
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const PASSPHRASE: &str = "passphrase-de-teste";
 
 fn temp_path(tag: &str) -> PathBuf {
     let mut p = std::env::temp_dir();
-    p.push(format!("keypassxd-test-crypto-{}-{}.kdbx", tag, std::process::id()));
+    p.push(format!(
+        "keypassxd-test-crypto-{}-{}.kdbx",
+        tag,
+        std::process::id()
+    ));
     let _ = std::fs::remove_file(&p);
     p
 }
@@ -34,8 +39,8 @@ fn set_type(entry: &mut keepass::db::EntryMut<'_>, t: &str) {
 }
 
 fn build_db() -> keepass::db::Database {
-    let config = vault::build_config_for_new_vault("argon2id", "aes256", 16, 3, 2, 1000)
-        .expect("config");
+    let config =
+        vault::build_config_for_new_vault("argon2id", "aes256", 16, 3, 2, 1000).expect("config");
     let mut db = keepass::db::Database::with_config(config);
     {
         let mut root = db.root_mut();
@@ -83,6 +88,8 @@ fn crypto_roundtrip_preserves_secrets_and_hides_them() {
         db: Some(db),
         dirty: true,
         last_saved: None,
+        file_fingerprint: None,
+        quick_failures: 0,
     };
     vault::save_session(&mut session, false).expect("salvar");
 
@@ -112,7 +119,10 @@ fn crypto_roundtrip_preserves_secrets_and_hides_them() {
     assert!(detail.has_wallet_passphrase);
     let det_json = serde_json::to_string(&detail).expect("json detalhe");
     assert!(!det_json.contains(PHRASE), "frase vazou no detalhe");
-    assert!(!det_json.contains(PASSPHRASE), "passphrase vazou no detalhe");
+    assert!(
+        !det_json.contains(PASSPHRASE),
+        "passphrase vazou no detalhe"
+    );
     assert!(
         detail.fields.iter().any(|f| f.name == CRYPTO_NETWORK_KEY),
         "campo público deve seguir no detalhe"
@@ -150,7 +160,11 @@ fn search_and_reports_never_expose_phrase() {
     let empty_id = find_entry(&db, "Vazia").id().uuid().to_string();
 
     // Mesma frase em 2 carteiras -> "repetidas" (sem vazar a frase).
-    assert!(ids(&a.reused).contains(&wallet_id), "reused: {:?}", a.reused.iter().map(|i| &i.title).collect::<Vec<_>>());
+    assert!(
+        ids(&a.reused).contains(&wallet_id),
+        "reused: {:?}",
+        a.reused.iter().map(|i| &i.title).collect::<Vec<_>>()
+    );
     assert!(ids(&a.reused).contains(&copy_id));
     let reused_json = serde_json::to_string(&a.reused).expect("json reused");
     assert!(!reused_json.contains(PHRASE));

@@ -4,13 +4,16 @@
 //! interno) — nenhum algoritmo criptográfico é implementado aqui.
 
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
-use keepass::config::{CompressionConfig, DatabaseConfig, DatabaseVersion, KdfConfig, OuterCipherConfig};
+use keepass::config::{
+    CompressionConfig, DatabaseConfig, DatabaseVersion, KdfConfig, OuterCipherConfig,
+};
 use keepass::db::DatabaseOpenError;
 use keepass::{Database, CURRENT_TARGET_DATABASE_VERSION};
+use sha2::{Digest, Sha256};
 use tauri::Manager;
 use zeroize::Zeroizing;
 
@@ -31,7 +34,8 @@ pub fn version_label(version: &DatabaseVersion) -> String {
 fn map_open_error(err: &DatabaseOpenError) -> String {
     match err {
         DatabaseOpenError::Key(_) | DatabaseOpenError::Cryptography(_) => {
-            "Senha incorreta ou arquivo-chave inválido. Verifique as credenciais e tente novamente.".to_string()
+            "Senha incorreta ou arquivo-chave inválido. Verifique as credenciais e tente novamente."
+                .to_string()
         }
         DatabaseOpenError::Io(_) => "Não foi possível ler o arquivo do cofre.".to_string(),
         DatabaseOpenError::VersionParse(_) | DatabaseOpenError::Format(_) => {
@@ -54,20 +58,26 @@ pub fn build_key_material(
     }
     let material = KeyMaterial {
         password: Zeroizing::new(password.to_string()),
-        keyfile: keyfile_bytes,
+        keyfile: keyfile_bytes.map(Zeroizing::new),
     };
     // Valida o arquivo-chave já na montagem (ex.: XML de chave malformado).
     material.to_database_key()?;
     Ok(material)
 }
 
-pub fn open_database_at(
-    path: &Path,
-    material: &KeyMaterial,
-) -> Result<Database, String> {
-    let mut file = File::open(path).map_err(|_| "Não foi possível abrir o arquivo do cofre.".to_string())?;
+pub fn open_database_at(path: &Path, material: &KeyMaterial) -> Result<Database, String> {
+    let mut file =
+        File::open(path).map_err(|_| "Não foi possível abrir o arquivo do cofre.".to_string())?;
     let key = material.to_database_key()?;
     Database::open(&mut file, key).map_err(|e| map_open_error(&e))
+}
+
+/// Abre um banco KDBX a partir de bytes em memória (validação de backup
+/// antes de qualquer escrita em disco).
+pub fn open_database_from_bytes(bytes: &[u8], material: &KeyMaterial) -> Result<Database, String> {
+    let key = material.to_database_key()?;
+    let mut cursor = Cursor::new(bytes);
+    Database::open(&mut cursor, key).map_err(|e| map_open_error(&e))
 }
 
 /// Escreve `bytes` em `path` de forma atômica (temporário no mesmo diretório,
@@ -103,6 +113,63 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result
 }
 
+/// Prefixo de erro quando o `.kdbx` mudou em disco desde a abertura. O
+/// frontend (`api.js`) o converte em `Error.code === "EXTERNAL_CHANGE"` e
+/// mostra só a mensagem humana; a UI de merge da fase 0.4 usará este código.
+pub const EXTERNAL_CHANGE_PREFIX: &str = "EXTERNAL_CHANGE:";
+
+/// SHA-256 (hex) de `bytes` — fingerprint do arquivo do cofre em disco.
+pub fn fingerprint_bytes(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Fingerprint do arquivo atual em `path` (`None` se ilegível/ausente).
+pub fn file_fingerprint(path: &Path) -> Option<String> {
+    std::fs::read(path)
+        .ok()
+        .map(|bytes| fingerprint_bytes(&bytes))
+}
+
+/// Recusa salvar se o arquivo em disco diverge do fingerprint da sessão
+/// (alterado/removido por outro programa ou dispositivo, ou surgiu para um
+/// cofre que ainda não existia). Não corrige TOCTOU entre esta checagem e o
+/// `rename` — janela mínima aceita até o lock de arquivo da fase 0.4.
+fn ensure_not_changed_externally(session: &Session) -> Result<(), String> {
+    let changed = |msg: &str| Err(format!("{EXTERNAL_CHANGE_PREFIX} {msg}"));
+    match &session.file_fingerprint {
+        Some(expected) => {
+            if !session.path.exists() {
+                return changed(
+                    "O arquivo do cofre foi removido de disco enquanto estava aberto. \
+                     O salvamento foi cancelado para não recriá-lo silenciosamente: \
+                     feche o cofre ou restaure de um backup.",
+                );
+            }
+            if file_fingerprint(&session.path).as_deref() != Some(expected.as_str()) {
+                return changed(
+                    "O arquivo do cofre foi alterado em disco desde a abertura (outro \
+                     programa ou dispositivo). O salvamento foi cancelado para não \
+                     sobrescrever essas alterações: feche e reabra o cofre, ou \
+                     restaure de um backup.",
+                );
+            }
+            Ok(())
+        }
+        None => {
+            if session.path.exists() {
+                return changed(
+                    "Já existe um arquivo no caminho do cofre. O salvamento foi \
+                     cancelado para não sobrescrevê-lo: escolha outro local.",
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
 /// Serializa o banco em memória para `dest` (usado em exportação KDBX).
 pub fn serialize_database(
     db: &Database,
@@ -118,6 +185,9 @@ pub fn serialize_database(
 /// convertidos para a versão suportada na escrita (KDBX 4.x), preservando
 /// cifras/KDF já configuradas no cabeçalho lido.
 pub fn save_session(session: &mut Session, backup_before_save: bool) -> Result<(), String> {
+    // Antes de qualquer escrita (inclusive a cópia .bak): se o arquivo
+    // mudou em disco, nada é tocado.
+    ensure_not_changed_externally(session)?;
     let db = session.db_mut()?;
     // Upgrade de versão somente para escrita (a crate grava apenas KDBX4).
     let can_upgrade = matches!(db.config.version, DatabaseVersion::KDB4(_))
@@ -137,24 +207,74 @@ pub fn save_session(session: &mut Session, backup_before_save: bool) -> Result<(
     {
         let key = session.key.to_database_key()?;
         let db_ref = session.db.as_ref().expect("db presente");
-        db_ref
-            .save(&mut buffer, key)
-            .map_err(|_| "Falha ao serializar o cofre. Nenhuma alteração foi gravada.".to_string())?;
+        db_ref.save(&mut buffer, key).map_err(|_| {
+            "Falha ao serializar o cofre. Nenhuma alteração foi gravada.".to_string()
+        })?;
     }
     atomic_write(&session.path, &buffer)?;
+    session.file_fingerprint = Some(fingerprint_bytes(&buffer));
     session.dirty = false;
-    session.last_saved = Some(
-        chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
-    );
+    session.last_saved = Some(chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string());
     Ok(())
 }
 
-fn vault_info_of(session: &Session) -> VaultInfo {
-    let (version, entries, groups, name) = match &session.db {
+fn kdf_label(config: &DatabaseConfig) -> String {
+    match &config.kdf_config {
+        KdfConfig::Aes { rounds } => format!("AES-KDF ({rounds} rodadas)"),
+        KdfConfig::Argon2 {
+            iterations,
+            memory,
+            parallelism,
+            ..
+        } => format!(
+            "Argon2d (m={} MiB, t={iterations}, p={parallelism})",
+            memory / (1024 * 1024)
+        ),
+        KdfConfig::Argon2id {
+            iterations,
+            memory,
+            parallelism,
+            ..
+        } => format!(
+            "Argon2id (m={} MiB, t={iterations}, p={parallelism})",
+            memory / (1024 * 1024)
+        ),
+        other => format!("{other:?}"),
+    }
+}
+
+fn cipher_label(config: &DatabaseConfig) -> String {
+    match &config.outer_cipher_config {
+        OuterCipherConfig::AES256 => "AES-256".to_string(),
+        OuterCipherConfig::ChaCha20 => "ChaCha20".to_string(),
+        OuterCipherConfig::Twofish => "Twofish".to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn compression_label(config: &DatabaseConfig) -> String {
+    match &config.compression_config {
+        CompressionConfig::GZip => "GZip".to_string(),
+        CompressionConfig::None => "Nenhuma".to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+pub fn vault_info_of(session: &Session) -> VaultInfo {
+    let keyfile_fingerprint = session.key.keyfile.as_ref().map(|bytes| {
+        fingerprint_bytes(bytes)
+            .chars()
+            .take(16)
+            .collect::<String>()
+    });
+    let (version, entries, groups, kdf, cipher, compression, name) = match &session.db {
         Some(db) => (
             version_label(&db.config.version),
             db.num_entries(),
             db.num_groups(),
+            kdf_label(&db.config),
+            cipher_label(&db.config),
+            compression_label(&db.config),
             db.meta
                 .database_name
                 .clone()
@@ -171,6 +291,9 @@ fn vault_info_of(session: &Session) -> VaultInfo {
             "bloqueado".to_string(),
             0,
             0,
+            String::new(),
+            String::new(),
+            String::new(),
             session
                 .path
                 .file_stem()
@@ -188,6 +311,10 @@ fn vault_info_of(session: &Session) -> VaultInfo {
         last_saved: session.last_saved.clone(),
         entries,
         groups,
+        kdf_label: kdf,
+        cipher_label: cipher,
+        compression_label: compression,
+        keyfile_fingerprint,
     }
 }
 
@@ -311,7 +438,11 @@ pub fn vault_create(
     if name.trim().is_empty() {
         return Err("Informe um nome para o cofre.".to_string());
     }
-    if password.is_empty() && keyfile_path.as_deref().map_or(true, |p| p.trim().is_empty()) {
+    if password.is_empty()
+        && keyfile_path
+            .as_deref()
+            .map_or(true, |p| p.trim().is_empty())
+    {
         return Err("Informe a senha mestra ou selecione um arquivo-chave.".to_string());
     }
     let keyfile_bytes = match &keyfile_path {
@@ -330,7 +461,7 @@ pub fn vault_create(
     )?;
     let mut db = Database::with_config(config);
     db.meta.database_name = Some(name.trim().to_string());
-    db.meta.generator = Some("KeyPassXD 0.1.0".to_string());
+    db.meta.generator = Some(format!("KeyPassXD {}", env!("CARGO_PKG_VERSION")));
     db.root_mut().name = name.trim().to_string();
     db.meta.master_key_changed = Some(NaiveDateTime::default());
 
@@ -340,11 +471,16 @@ pub fn vault_create(
         db: Some(db),
         dirty: true,
         last_saved: None,
+        file_fingerprint: None,
+        quick_failures: 0,
     };
     save_session(&mut session, false)?;
     let info = vault_info_of(&session);
 
-    let mut guard = state.session.lock().map_err(|_| "Erro interno de estado.".to_string())?;
+    let mut guard = state
+        .session
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
     *guard = Some(session);
     drop(guard);
     remember_vault(&app, &path_buf);
@@ -370,6 +506,8 @@ pub fn vault_open(
     let material = build_key_material(&password, keyfile_bytes)?;
     let db = open_database_at(&path_buf, &material)?;
     let mut session = Session {
+        file_fingerprint: file_fingerprint(&path_buf),
+        quick_failures: 0,
         path: path_buf.clone(),
         key: material,
         db: Some(db),
@@ -378,7 +516,10 @@ pub fn vault_open(
     };
     session.last_saved = file_modified_label(&path_buf);
     let info = vault_info_of(&session);
-    let mut guard = state.session.lock().map_err(|_| "Erro interno de estado.".to_string())?;
+    let mut guard = state
+        .session
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
     *guard = Some(session);
     drop(guard);
     remember_vault(&app, &path_buf);
@@ -408,9 +549,8 @@ pub struct VaultFileDto {
 pub fn vaults_ensure_dir(parent: Option<String>) -> Result<String, String> {
     let base = match parent.as_deref().map(str::trim) {
         Some(p) if !p.is_empty() => PathBuf::from(p),
-        _ => home_dir().ok_or_else(|| {
-            "Não foi possível localizar o diretório home do usuário.".to_string()
-        })?,
+        _ => home_dir()
+            .ok_or_else(|| "Não foi possível localizar o diretório home do usuário.".to_string())?,
     };
     if !base.is_dir() {
         return Err("A pasta escolhida não existe ou não é uma pasta válida.".to_string());
@@ -425,7 +565,11 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()).map(PathBuf::from))
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
 }
 
 /// Lista arquivos `.kdbx` diretamente em `dir` (não recursivo), do mais
@@ -494,7 +638,10 @@ pub fn vault_unlock(
     state: tauri::State<'_, AppState>,
     password: String,
 ) -> Result<VaultInfo, String> {
-    let mut guard = state.session.lock().map_err(|_| "Erro interno de estado.".to_string())?;
+    let mut guard = state
+        .session
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
     let session = guard
         .as_mut()
         .ok_or_else(|| "Nenhum cofre aberto.".to_string())?;
@@ -506,14 +653,19 @@ pub fn vault_unlock(
     }
     let db = open_database_at(&session.path, &session.key)?;
     session.db = Some(db);
+    session.file_fingerprint = file_fingerprint(&session.path);
     session.dirty = false;
+    session.quick_failures = 0;
     session.last_saved = file_modified_label(&session.path);
     Ok(vault_info_of(session))
 }
 
 #[tauri::command]
 pub fn vault_close(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    let mut guard = state.session.lock().map_err(|_| "Erro interno de estado.".to_string())?;
+    let mut guard = state
+        .session
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
     *guard = None;
     Ok(())
 }
@@ -537,7 +689,10 @@ pub fn vault_save(
 
 #[tauri::command]
 pub fn vault_info(state: tauri::State<'_, AppState>) -> Result<VaultInfo, String> {
-    let guard = state.session.lock().map_err(|_| "Erro interno de estado.".to_string())?;
+    let guard = state
+        .session
+        .lock()
+        .map_err(|_| "Erro interno de estado.".to_string())?;
     match guard.as_ref() {
         Some(session) => Ok(vault_info_of(session)),
         None => Ok(VaultInfo {
@@ -550,6 +705,10 @@ pub fn vault_info(state: tauri::State<'_, AppState>) -> Result<VaultInfo, String
             last_saved: None,
             entries: 0,
             groups: 0,
+            kdf_label: String::new(),
+            cipher_label: String::new(),
+            compression_label: String::new(),
+            keyfile_fingerprint: None,
         }),
     }
 }
@@ -563,7 +722,7 @@ pub fn vault_stats(state: tauri::State<'_, AppState>) -> Result<crate::dto::Stat
             total_entries: db.num_entries(),
             total_groups: db.num_groups(),
             favorites: analysis.favorites,
-            weak: analysis.weak.len().min(usize::MAX),
+            weak: analysis.weak.len(),
             reused: analysis.reused.len(),
             old: analysis.old.len(),
             expired: analysis.expired.len(),
@@ -589,7 +748,8 @@ pub fn vault_change_credentials(
     remove_keyfile: bool,
 ) -> Result<VaultInfo, String> {
     let settings = load_settings(&app);
-    let info = state.with_session(|session| {
+    let backup_before_save = settings.backup_before_save;
+    let (info, credentials_changed) = state.with_session(|session| {
         if session.is_locked() {
             return Err("Desbloqueie o cofre antes de alterar as credenciais.".to_string());
         }
@@ -604,7 +764,9 @@ pub fn vault_change_credentials(
             None
         } else {
             match &new_keyfile_path {
-                Some(p) if !p.trim().is_empty() => Some(read_keyfile(Path::new(p))?),
+                Some(p) if !p.trim().is_empty() => {
+                    Some(Zeroizing::new(read_keyfile(Path::new(p))?))
+                }
                 _ => session.key.keyfile.clone(),
             }
         };
@@ -616,6 +778,18 @@ pub fn vault_change_credentials(
             keyfile: final_keyfile,
         };
         new_material.to_database_key()?;
+        let credentials_changed = *new_material.password != *session.key.password
+            || new_material.keyfile != session.key.keyfile;
+
+        // Mesmas proteções do save normal: nada é tocado se o arquivo mudou
+        // em disco, e a cópia .bak é guardada antes de sobrescrever.
+        ensure_not_changed_externally(session)?;
+        if backup_before_save && session.path.exists() {
+            if let Ok(bytes) = std::fs::read(&session.path) {
+                let bak = session.path.with_extension("kdbx.bak");
+                let _ = atomic_write(&bak, &bytes);
+            }
+        }
 
         // Grava com a nova chave num buffer e promove atomicamente; só então
         // troca o material em memória. Se algo falhar, nada muda.
@@ -625,13 +799,191 @@ pub fn vault_change_credentials(
             serialize_database(db, &new_material, &mut buffer)?;
         }
         atomic_write(&session.path, &buffer)?;
+        session.file_fingerprint = Some(fingerprint_bytes(&buffer));
         session.key = new_material;
+        if credentials_changed {
+            // O blob do PIN cifraria o material antigo: apagar do keyring.
+            let _ = crate::quick_unlock::delete_quick_unlock_entry(&session.path.to_string_lossy());
+            session.quick_failures = 0;
+        }
         session.dirty = false;
         session.last_saved = Some(chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string());
-        let _ = settings.backup_before_save;
-        Ok(vault_info_of(session))
+        Ok((vault_info_of(session), credentials_changed))
     })?;
+    if credentials_changed {
+        let mut next = load_settings(&app);
+        if next.quick_unlock_enabled {
+            next.quick_unlock_enabled = false;
+            let _ = store_settings(&app, &next);
+        }
+    }
     Ok(info)
+}
+
+/// Descarta as alterações em memória e relê o arquivo em disco (usado no
+/// modal `EXTERNAL_CHANGE`: "recarregar" = o disco vence, sem mesclagem).
+#[tauri::command]
+pub fn vault_reload(state: tauri::State<'_, AppState>) -> Result<VaultInfo, String> {
+    state.with_session(|session| {
+        if session.is_locked() {
+            return Err("O cofre está bloqueado.".to_string());
+        }
+        let db = open_database_at(&session.path, &session.key)?;
+        session.db = Some(db);
+        session.file_fingerprint = file_fingerprint(&session.path);
+        session.dirty = false;
+        session.quick_failures = 0;
+        session.last_saved = file_modified_label(&session.path);
+        Ok(vault_info_of(session))
+    })
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct KdfBenchmark {
+    pub elapsed_ms: u64,
+    pub memory_mb: u64,
+    pub iterations: u64,
+    pub parallelism: u32,
+    pub note: String,
+}
+
+/// Mede 1 rodada Argon2id (64 MiB, p=4, t=1) e sugere parâmetros para ~1s
+/// de derivação nesta máquina. Não toca no cofre.
+#[tauri::command]
+pub fn vault_kdf_benchmark() -> Result<KdfBenchmark, String> {
+    use argon2::{Algorithm, Argon2, Params, Version};
+    use std::time::Instant;
+
+    let memory_kib: u32 = 64 * 1024;
+    let parallelism: u32 = 4;
+    let salt = [7u8; 16];
+    let params = Params::new(memory_kib, 1, parallelism, Some(32))
+        .map_err(|_| "Parâmetros de benchmark inválidos.".to_string())?;
+    let ctx = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut out = [0u8; 32];
+    let started = Instant::now();
+    ctx.hash_password_into(b"keypassxd-benchmark", &salt, &mut out)
+        .map_err(|_| "Falha no benchmark de KDF.".to_string())?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    out.fill(0);
+
+    let (memory_mb, iterations, note) = if elapsed_ms == 0 {
+        (64, 3, "Derivação muito rápida; reforçada para ~1s.")
+    } else if elapsed_ms < 200 {
+        let t = 1000u64.div_ceil(elapsed_ms).clamp(1, 10);
+        (64, t, "Iterações ajustadas para mirar ~1s de derivação.")
+    } else if elapsed_ms <= 1500 {
+        (64, 1, "Parâmetros atuais já miram ~1s de derivação.")
+    } else {
+        (
+            32,
+            1,
+            "Máquina lenta nesta medição; memória reduzida para ~1s.",
+        )
+    };
+    Ok(KdfBenchmark {
+        elapsed_ms,
+        memory_mb,
+        iterations,
+        parallelism,
+        note: note.to_string(),
+    })
+}
+
+/// Troca os parâmetros de KDF do cofre aberto e salva (com a mesma chave).
+/// A cifra externa é preservada; só `kdf_config` muda.
+#[tauri::command]
+pub fn vault_update_kdf(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    kind: String,
+    memory_mb: u64,
+    iterations: u64,
+    parallelism: u32,
+    aes_rounds: u64,
+) -> Result<VaultInfo, String> {
+    let settings = load_settings(&app);
+    state.with_session(|session| {
+        let cipher_kind = {
+            let db = session.db()?;
+            match &db.config.outer_cipher_config {
+                OuterCipherConfig::AES256 => "aes256",
+                OuterCipherConfig::ChaCha20 => "chacha20",
+                OuterCipherConfig::Twofish => "twofish",
+                _ => return Err("Cifra externa deste cofre não é suportada.".to_string()),
+            }
+        };
+        let new_config = build_config_for_new_vault(
+            &kind,
+            cipher_kind,
+            memory_mb,
+            iterations,
+            parallelism,
+            aes_rounds,
+        )?;
+        session.db_mut()?.config.kdf_config = new_config.kdf_config;
+        save_session(session, settings.backup_before_save)?;
+        Ok(vault_info_of(session))
+    })
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Diagnostics {
+    pub app_version: String,
+    pub platform: String,
+    pub arch: String,
+    pub vault_open: bool,
+    pub locked: bool,
+    pub file_name: Option<String>,
+    pub format_version: String,
+    pub kdf_label: String,
+    pub cipher_label: String,
+    pub compression_label: String,
+    pub entries: usize,
+    pub groups: usize,
+    pub has_keyfile: bool,
+}
+
+/// Relatório para suporte: versão/plataforma e metadados do cofre aberto.
+/// Nunca inclui caminho completo, senhas ou conteúdo de entradas.
+#[tauri::command]
+pub fn get_diagnostics(state: tauri::State<'_, AppState>) -> Diagnostics {
+    let mut d = Diagnostics {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        platform: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        vault_open: false,
+        locked: false,
+        file_name: None,
+        format_version: String::new(),
+        kdf_label: String::new(),
+        cipher_label: String::new(),
+        compression_label: String::new(),
+        entries: 0,
+        groups: 0,
+        has_keyfile: false,
+    };
+    if let Ok(guard) = state.session.lock() {
+        if let Some(session) = guard.as_ref() {
+            d.vault_open = true;
+            d.locked = session.is_locked();
+            d.file_name = session
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string());
+            d.has_keyfile = session.key.keyfile.is_some();
+            if let Some(db) = &session.db {
+                let info = vault_info_of(session);
+                d.format_version = info.format_version;
+                d.kdf_label = info.kdf_label;
+                d.cipher_label = info.cipher_label;
+                d.compression_label = info.compression_label;
+                d.entries = db.num_entries();
+                d.groups = db.num_groups();
+            }
+        }
+    }
+    d
 }
 
 #[derive(serde::Serialize)]

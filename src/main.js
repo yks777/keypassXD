@@ -10,9 +10,11 @@ import {
   escapeHtml,
   findEntrySummary,
   entryTypeMeta,
+  pickSaveFile,
+  tevent,
 } from "./js/api.js";
 import { icon } from "./js/icons.js";
-import { toast, toastError, hasOpenModal, closeTopModal, confirmDialog } from "./js/ui.js";
+import { toast, toastError, hasOpenModal, closeTopModal, confirmDialog, openModal } from "./js/ui.js";
 import { renderDashboard } from "./js/dashboard.js";
 import { renderVaultPage, renderGroupTree, selectGroup, selectEntry, openEntryEditor } from "./js/vault.js";
 import { renderGenerator } from "./js/generator.js";
@@ -118,6 +120,11 @@ async function lockVault(reason = "") {
   S.detailPassword = null;
   S.detailRecoveryPhrase = null;
   S.detailWalletPassphrase = null;
+  S.detail = null;
+  S.tree = null;
+  S.selectedEntryId = null;
+  S.selectedGroupId = null;
+  S.expandedGroups = new Set();
   S.genHistory = [];
   if (S.totpTimer) {
     clearInterval(S.totpTimer);
@@ -127,6 +134,26 @@ async function lockVault(reason = "") {
   renderLockScreen();
   showScreen("lock");
   if (reason) toast("info", "Cofre bloqueado", reason);
+}
+
+async function lockFromTray() {
+  if (!S.vault?.open || S.vault.locked) return;
+  if (S.vault.dirty) {
+    try {
+      S.vault = await invoke("vault_save");
+      await refreshVaultInfo();
+      updateChrome();
+    } catch {
+      const ok = await confirmDialog({
+        title: "Alterações não salvas",
+        message: "O cofre tem alterações que não puderam ser salvas. Bloquear agora as descarta.",
+        confirmLabel: "Descartar e bloquear",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+  }
+  await lockVault("Bloqueado pela bandeja do sistema.");
 }
 
 async function enterShell() {
@@ -464,6 +491,74 @@ function bindVaultMenu() {
 
 /* ------------------------------- Boot --------------------------------- */
 
+let externalModalOpen = false;
+function openExternalChangeModal(message) {
+  if (externalModalOpen) return;
+  externalModalOpen = true;
+  openModal({
+    title: "O cofre mudou em disco",
+    dismissable: false,
+    bodyHTML: `
+      <p class="small" style="line-height:1.6">${escapeHtml(message)}</p>
+      <p class="small muted" style="line-height:1.6">Nada foi sobrescrito. Você pode salvar uma cópia
+      do estado atual em memória (com as suas alterações) e depois recarregar o arquivo em disco,
+      ou recarregar já — descartando as alterações não salvas desta sessão.</p>`,
+    actions: [
+      {
+        id: "savecopy",
+        label: "Salvar cópia e recarregar",
+        icon: "save",
+        kind: "primary",
+        onClick: async (_overlay, close) => {
+          const base = (S.vault?.name || "cofre").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") || "cofre";
+          const dest = await pickSaveFile("Salvar cópia do cofre", `${base}-alteracoes.kdbx`, [
+            { name: "KeePass (KDBX)", extensions: ["kdbx"] },
+          ]);
+          if (!dest) return true;
+          try {
+            await invoke("export_kdbx", { destPath: dest });
+            toast("ok", "Cópia salva", "Agora o cofre será recarregado a partir do disco.");
+          } catch (err) {
+            toastError(err, "Não foi possível salvar a cópia");
+            return true;
+          }
+          close("reload");
+        },
+      },
+      {
+        id: "reload",
+        label: "Recarregar do disco",
+        icon: "refresh-cw",
+        onClick: (_overlay, close) => close("reload"),
+      },
+      {
+        id: "later",
+        label: "Decidir depois",
+        kind: "ghost",
+        onClick: (_overlay, close) => close("later"),
+      },
+    ],
+    onClose: async (result) => {
+      externalModalOpen = false;
+      if (result !== "reload") return;
+      try {
+        S.vault = await invoke("vault_reload");
+        S.tree = null;
+        S.detail = null;
+        S.detailPassword = null;
+        S.detailRecoveryPhrase = null;
+        S.detailWalletPassphrase = null;
+        S.selectedEntryId = null;
+        updateChrome();
+        if (!S.vault?.locked) await navigate(S.page || "dashboard");
+        toast("ok", "Cofre recarregado", "O conteúdo agora é o que está em disco.");
+      } catch (err) {
+        toastError(err, "Não foi possível recarregar o cofre");
+      }
+    },
+  });
+}
+
 async function boot() {
   try {
     await loadSettings();
@@ -492,6 +587,12 @@ async function boot() {
 
   window.addEventListener("kpx:navigate", (e) => {
     navigate(e.detail.page, e.detail.entryId || null);
+  });
+  window.addEventListener("kpx:external-change", (e) => {
+    openExternalChangeModal(e.detail?.message || "");
+  });
+  tevent?.listen?.("kpx:request-lock", () => {
+    lockFromTray();
   });
   window.addEventListener("kpx:vault-changed", async () => {
     await refreshVaultInfo();

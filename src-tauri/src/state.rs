@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 /// Material de chave da sessão (somente memória).
 pub struct KeyMaterial {
     pub password: Zeroizing<String>,
-    pub keyfile: Option<Vec<u8>>,
+    pub keyfile: Option<Zeroizing<Vec<u8>>>,
 }
 
 impl KeyMaterial {
@@ -29,7 +29,7 @@ impl KeyMaterial {
             key = key.with_password(&self.password);
         }
         if let Some(bytes) = &self.keyfile {
-            let mut cursor = Cursor::new(bytes.clone());
+            let mut cursor = Cursor::new((**bytes).clone());
             key = key
                 .with_keyfile(&mut cursor)
                 .map_err(|_| "Arquivo-chave inválido ou ilegível.".to_string())?;
@@ -60,6 +60,13 @@ pub struct Session {
     pub db: Option<Database>,
     pub dirty: bool,
     pub last_saved: Option<String>,
+    /// SHA-256 (hex) do arquivo em disco na abertura/no último salvamento.
+    /// `None` = cofre novo ainda não gravado (ou arquivo desconhecido).
+    /// Permite recusar salvar se outro programa/dispositivo alterou o
+    /// `.kdbx` enquanto ele estava aberto (ver `vault::save_session`).
+    pub file_fingerprint: Option<String>,
+    /// Tentativas falhas de desbloqueio rápido (PIN) nesta sessão bloqueada.
+    pub quick_failures: u32,
 }
 
 impl Session {
@@ -92,8 +99,14 @@ impl Default for AppState {
 }
 
 impl AppState {
-    pub fn with_session<R>(&self, f: impl FnOnce(&mut Session) -> Result<R, String>) -> Result<R, String> {
-        let mut guard = self.session.lock().map_err(|_| "Erro interno de estado.".to_string())?;
+    pub fn with_session<R>(
+        &self,
+        f: impl FnOnce(&mut Session) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let mut guard = self
+            .session
+            .lock()
+            .map_err(|_| "Erro interno de estado.".to_string())?;
         let session = guard
             .as_mut()
             .ok_or_else(|| "Nenhum cofre aberto.".to_string())?;
@@ -142,12 +155,21 @@ pub struct Settings {
     /// Pasta onde ficam os arquivos .kdbx do usuário (sem segredos).
     pub vaults_dir: Option<String>,
     pub backup_history: Vec<BackupRecord>,
+    /// Fechar a janela minimiza para a bandeja (tray) em vez de sair.
+    pub close_to_tray: bool,
+    /// Tema da interface: "dark" | "light" | "system".
+    pub theme: String,
+    /// Espelho não sensível de que existe PIN rápido no keyring para o
+    /// último cofre (a fonte de verdade é o próprio keyring do SO).
+    pub quick_unlock_enabled: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            auto_lock_minutes: 0,
+            // Instalação nova já nasce com bloqueio automático em 5 min
+            // (quem salvou 0 explicitamente mantém 0 = nunca).
+            auto_lock_minutes: 5,
             clipboard_clear_seconds: 30,
             lock_on_minimize: false,
             lock_on_focus_lost: false,
@@ -164,6 +186,9 @@ impl Default for Settings {
             last_vault_path: None,
             vaults_dir: None,
             backup_history: Vec::new(),
+            close_to_tray: false,
+            theme: "dark".to_string(),
+            quick_unlock_enabled: false,
         }
     }
 }
@@ -185,8 +210,11 @@ impl Settings {
         if self.backup_auto_max > 100 {
             self.backup_auto_max = 100;
         }
-        if ![ "90", "100", "110", "120"].contains(&self.ui_scale.as_str()) {
+        if !["90", "100", "110", "120"].contains(&self.ui_scale.as_str()) {
             self.ui_scale = "100".to_string();
+        }
+        if !["dark", "light", "system"].contains(&self.theme.as_str()) {
+            self.theme = "dark".to_string();
         }
         if self.backup_history.len() > 100 {
             self.backup_history.truncate(100);
@@ -217,8 +245,20 @@ fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("settings.json"))
 }
 
+pub const MAX_KEYFILE_BYTES: u64 = 16 * 1024 * 1024;
+
 pub fn read_keyfile(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|_| "Não foi possível ler o arquivo-chave selecionado.".to_string())
+    let meta = std::fs::metadata(path)
+        .map_err(|_| "Não foi possível ler o arquivo-chave selecionado.".to_string())?;
+    if meta.len() > MAX_KEYFILE_BYTES {
+        return Err("Arquivo-chave maior que 16 MiB.".to_string());
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|_| "Não foi possível ler o arquivo-chave selecionado.".to_string())?;
+    if bytes.len() as u64 > MAX_KEYFILE_BYTES {
+        return Err("Arquivo-chave maior que 16 MiB.".to_string());
+    }
+    Ok(bytes)
 }
 
 pub fn load_settings(app: &tauri::AppHandle) -> Settings {

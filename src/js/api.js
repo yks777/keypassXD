@@ -6,9 +6,28 @@ const T = window.__TAURI__ || {};
 export const core = T.core || {};
 export const dialog = T.dialog || {};
 export const twindow = T.window || {};
+export const tevent = T.event || {};
 
-export function invoke(cmd, args = {}) {
-  return core.invoke(cmd, args);
+export async function invoke(cmd, args = {}) {
+  try {
+    return await core.invoke(cmd, args);
+  } catch (e) {
+    // Erros tipados do backend chegam como "CODIGO: mensagem". Expomos
+    // `err.code` para tratamento específico (ex.: EXTERNAL_CHANGE) sem
+    // vazar o prefixo para o usuário.
+    if (typeof e === "string") {
+      const m = e.match(/^([A-Z_]+):\s*([\s\S]*)$/);
+      if (m) {
+        const err = new Error(m[2]);
+        err.code = m[1];
+        if (m[1] === "EXTERNAL_CHANGE") {
+          window.dispatchEvent(new CustomEvent("kpx:external-change", { detail: { message: m[2] } }));
+        }
+        throw err;
+      }
+    }
+    throw e;
+  }
 }
 
 /* ------------------------- Estado global da UI ------------------------- */
@@ -38,6 +57,7 @@ export async function loadSettings() {
   S.settings = await invoke("settings_get");
   S.sidebarCollapsed = !!S.settings.sidebar_collapsed;
   applyUiScale(S.settings.ui_scale);
+  applyTheme(S.settings.theme);
   return S.settings;
 }
 
@@ -45,12 +65,28 @@ export async function saveSettings(patch = {}) {
   const next = { ...S.settings, ...patch };
   S.settings = await invoke("settings_update", { settings: next });
   applyUiScale(S.settings.ui_scale);
+  applyTheme(S.settings.theme);
   return S.settings;
 }
 
 export function applyUiScale(scale) {
   const app = document.getElementById("app");
   if (app) app.style.zoom = String(Number(scale || "100") / 100);
+}
+
+let themeMqBound = false;
+export function applyTheme(theme) {
+  const pref = ["dark", "light", "system"].includes(theme) ? theme : "dark";
+  const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+  const resolved = pref === "system" ? (mq?.matches ? "light" : "dark") : pref;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.themePref = pref;
+  if (!themeMqBound && mq) {
+    themeMqBound = true;
+    mq.addEventListener?.("change", () => {
+      if (document.documentElement.dataset.themePref === "system") applyTheme("system");
+    });
+  }
 }
 
 export async function refreshVaultInfo() {

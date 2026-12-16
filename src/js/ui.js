@@ -57,12 +57,16 @@ export function openModal(opts) {
   const entry = { overlay, opts, closed: false };
   modalStack.push(entry);
 
+  const previouslyFocused = document.activeElement;
   const close = (result) => {
     if (entry.closed) return;
     entry.closed = true;
     modalStack = modalStack.filter((m) => m !== entry);
     overlay.remove();
     document.removeEventListener("keydown", onKey, true);
+    if (previouslyFocused && document.contains(previouslyFocused)) {
+      previouslyFocused.focus?.();
+    }
     if (opts.onClose) opts.onClose(result);
   };
   entry.close = close;
@@ -71,6 +75,23 @@ export function openModal(opts) {
     if (e.key === "Escape" && opts.dismissable !== false) {
       e.preventDefault();
       close(undefined);
+      return;
+    }
+    // Trap de foco: Tab circula apenas dentro do modal (topo da pilha).
+    if (e.key === "Tab" && modalStack[modalStack.length - 1] === entry) {
+      const focusable = [...overlay.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      )].filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   };
   document.addEventListener("keydown", onKey, true);

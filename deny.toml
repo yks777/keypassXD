@@ -1,0 +1,41 @@
+# cargo-deny — superfície de dependências Rust (CI).
+# O app é GPL-3.0-or-later; dependências permissivas são bem-vindas,
+# licenças desconhecidas devem ser revisadas antes de entrar.
+# Schema cargo-deny >= 0.18 (advisories sem lint levels; qualquer advisory
+# ou yanked faz o check falhar por padrão).
+
+[advisories]
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono marcado unmaintained (sem vulnerabilidade); é dependência transitiva do keepass e direta herdada — migrar para jiff/time é tarefa separada" },
+]
+
+[licenses]
+# O próprio crate é GPL-3.0-or-later; a exceção vale só para ele.
+exceptions = [
+  { allow = ["GPL-3.0-or-later"], crate = "keypassxd" },
+]
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "ISC",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "Zlib",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "CC0-1.0",
+  "Unlicense",
+  "BSL-1.0",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"

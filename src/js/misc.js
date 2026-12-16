@@ -38,7 +38,7 @@ const FAQS = [
   },
   {
     q: "O KeyPassXD se integra ao navegador ou tem SSH Agent?",
-    a: "Ainda não nesta versão. A arquitetura prevê módulos independentes para Native Messaging com navegadores, SSH Agent e Secret Service do FreeDesktop, mas eles não são anunciados como prontos enquanto não existirem.",
+    a: "Parcialmente: a extensão para Chromium (pasta `extension/`) acessa os cofres em modo somente leitura — popup/sidepanel, busca, copiar senha e TOTP — sem precisar abrir o aplicativo. Autofill, SSH Agent e Secret Service do FreeDesktop ainda não existem.",
   },
   {
     q: "Exportar CSV/XML é seguro?",
@@ -134,7 +134,8 @@ export async function renderAbout(container) {
             <tr><td>Entradas, grupos hierárquicos, tags, favoritos, anexos, histórico</td><td><span class="badge solid">Implementado</span></td></tr>
             <tr><td>Gerador CSPRNG, passphrases, TOTP + QR Code local</td><td><span class="badge solid">Implementado</span></td></tr>
             <tr><td>Backup/restore, importar/exportar KDBX, CSV e XML</td><td><span class="badge solid">Implementado</span></td></tr>
-            <tr><td>Auto-Type, integração com navegadores, SSH Agent, Secret Service, YubiKey</td><td><span class="badge">Planejado (módulos independentes)</span></td></tr>
+            <tr><td>Bandeja (tray) + instância única, fechar para a bandeja, PIN rápido opt-in via keyring do SO, tema claro/escuro/sistema, folha de emergência, busca avançada (<span class="mono">tag:</span>, <span class="mono">type:</span>, <span class="mono">updated:</span>), benchmark/troca de KDF, proteção anti-sobrescrita com recarga</td><td><span class="badge solid">Implementado</span></td></tr>
+            <tr><td>Auto-Type, SSH Agent, Secret Service, YubiKey, merge automático de cofres</td><td><span class="badge">Planejado (módulos independentes)</span></td></tr>
           </tbody>
         </table>
       </div>

@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use keepass::db::fields;
-use keypassxd_lib::generator::{evaluate_strength, PasswordOptions, PassphraseOptions, PronounceableOptions};
+use keypassxd_lib::generator::{
+    evaluate_strength, PassphraseOptions, PasswordOptions, PronounceableOptions,
+};
 use keypassxd_lib::state::Session;
 use keypassxd_lib::vault;
 
@@ -19,7 +21,11 @@ fn fixture(name: &str) -> PathBuf {
 
 fn temp_path(tag: &str) -> PathBuf {
     let mut p = std::env::temp_dir();
-    p.push(format!("keypassxd-test-{}-{}.kdbx", tag, std::process::id()));
+    p.push(format!(
+        "keypassxd-test-{}-{}.kdbx",
+        tag,
+        std::process::id()
+    ));
     let _ = std::fs::remove_file(&p);
     p
 }
@@ -31,8 +37,8 @@ fn material(password: &str) -> keypassxd_lib::state::KeyMaterial {
 #[test]
 fn create_save_and_reopen_roundtrip() {
     let path = temp_path("roundtrip");
-    let config = vault::build_config_for_new_vault("argon2id", "aes256", 16, 3, 2, 1000)
-        .expect("config");
+    let config =
+        vault::build_config_for_new_vault("argon2id", "aes256", 16, 3, 2, 1000).expect("config");
     let mut db = keepass::db::Database::with_config(config);
     db.meta.database_name = Some("Teste".to_string());
     {
@@ -51,6 +57,8 @@ fn create_save_and_reopen_roundtrip() {
         db: Some(db),
         dirty: true,
         last_saved: None,
+        file_fingerprint: None,
+        quick_failures: 0,
     };
     vault::save_session(&mut session, false).expect("salvar");
     assert!(!session.dirty);
@@ -73,8 +81,14 @@ fn opens_keepassxc_style_fixtures() {
         ("test_db_with_password.kdbx", "demopass"), // KDBX3
         ("test_db_kdbx4_with_password_aes.kdbx", "demopass"),
         ("test_db_kdbx4_with_password_argon2.kdbx", "demopass"),
-        ("test_db_kdbx4_with_password_argon2id_chacha20.kdbx", "demopass"),
-        ("test_db_kdbx4_with_password_argon2_twofish.kdbx", "demopass"),
+        (
+            "test_db_kdbx4_with_password_argon2id_chacha20.kdbx",
+            "demopass",
+        ),
+        (
+            "test_db_kdbx4_with_password_argon2_twofish.kdbx",
+            "demopass",
+        ),
         ("test_db_kdbx41_with_password_aes.kdbx", "demopass"),
         ("test_db_kdbx4_with_totp_entry.kdbx", "test"),
     ];
@@ -100,10 +114,13 @@ fn kdbx3_database_upgrades_on_save_and_preserves_entries() {
         db: Some(db),
         dirty: true,
         last_saved: None,
+        file_fingerprint: None,
+        quick_failures: 0,
     };
     vault::save_session(&mut session, false).expect("salvar convertido");
 
-    let reopened = vault::open_database_at(&dest, &material("demopass")).expect("reabrir convertido");
+    let reopened =
+        vault::open_database_at(&dest, &material("demopass")).expect("reabrir convertido");
     assert_eq!(reopened.num_entries(), before);
     for entry in reopened.iter_all_entries() {
         let _ = entry.get(fields::TITLE);
@@ -121,13 +138,19 @@ fn keyfile_only_database_opens() {
 
 #[test]
 fn corrupted_file_is_rejected() {
-    assert!(vault::open_database_at(&fixture("broken_random_data.kdbx"), &material("demopass")).is_err());
+    assert!(
+        vault::open_database_at(&fixture("broken_random_data.kdbx"), &material("demopass"))
+            .is_err()
+    );
 }
 
 #[test]
 fn totp_fixture_parses() {
-    let db = vault::open_database_at(&fixture("test_db_kdbx4_with_totp_entry.kdbx"), &material("test"))
-        .expect("abrir db totp");
+    let db = vault::open_database_at(
+        &fixture("test_db_kdbx4_with_totp_entry.kdbx"),
+        &material("test"),
+    )
+    .expect("abrir db totp");
     let entry = db
         .iter_all_entries()
         .find(|e| e.get_raw_otp_value().is_some())
@@ -152,11 +175,27 @@ fn generator_respects_classes_and_length() {
     for _ in 0..30 {
         let pw = keypassxd_lib::generator::generate_password(&opts).expect("gerar");
         assert_eq!(pw.chars().count(), 24);
-        assert!(pw.chars().any(|c| c.is_ascii_lowercase()), "sem minúscula: {}", pw);
-        assert!(pw.chars().any(|c| c.is_ascii_uppercase()), "sem maiúscula: {}", pw);
+        assert!(
+            pw.chars().any(|c| c.is_ascii_lowercase()),
+            "sem minúscula: {}",
+            pw
+        );
+        assert!(
+            pw.chars().any(|c| c.is_ascii_uppercase()),
+            "sem maiúscula: {}",
+            pw
+        );
         assert!(pw.chars().any(|c| c.is_ascii_digit()), "sem dígito: {}", pw);
-        assert!(pw.chars().any(|c| !c.is_ascii_alphanumeric()), "sem símbolo: {}", pw);
-        assert!(!pw.contains(['I', 'l', '1', 'O', '0']), "ambíguo vazou: {}", pw);
+        assert!(
+            pw.chars().any(|c| !c.is_ascii_alphanumeric()),
+            "sem símbolo: {}",
+            pw
+        );
+        assert!(
+            !pw.contains(['I', 'l', '1', 'O', '0']),
+            "ambíguo vazou: {}",
+            pw
+        );
     }
 }
 
@@ -185,8 +224,136 @@ fn passphrase_and_pronounceable_shapes() {
 fn strength_scoring_orders_passwords() {
     let weak = evaluate_strength("abc123");
     let strong = evaluate_strength("X9!vQ2#mZ8$pL4&nR7");
-    assert!(strong.score > weak.score, "forte={} fraca={}", strong.score, weak.score);
+    assert!(
+        strong.score > weak.score,
+        "forte={} fraca={}",
+        strong.score,
+        weak.score
+    );
     assert!(strong.entropy_bits > weak.entropy_bits);
+}
+
+fn session_with_password(path: PathBuf, password: &str) -> Session {
+    let config =
+        vault::build_config_for_new_vault("argon2id", "aes256", 16, 3, 2, 1000).expect("config");
+    let mut db = keepass::db::Database::with_config(config);
+    {
+        let mut root = db.root_mut();
+        let mut entry = root.add_entry();
+        entry.set_unprotected(fields::TITLE, "Exemplo");
+        entry.set_protected(fields::PASSWORD, "s3nha-d3-teste!");
+    }
+    let mut session = Session {
+        path,
+        key: material(password),
+        db: Some(db),
+        dirty: true,
+        last_saved: None,
+        file_fingerprint: None,
+        quick_failures: 0,
+    };
+    vault::save_session(&mut session, false).expect("salvar sessão de teste");
+    session
+}
+
+#[test]
+fn restore_with_wrong_password_leaves_file_untouched() {
+    let path = temp_path("restorewrong");
+    let backup_path = temp_path("restorewrong-backup");
+    let mut session = session_with_password(path.clone(), "correta-123");
+    let _other = session_with_password(backup_path.clone(), "outra-senha-456");
+    let other_bytes = std::fs::read(&backup_path).expect("ler backup alheio");
+    let before = std::fs::read(&path).expect("ler cofre atual");
+
+    let err = keypassxd_lib::backup::restore_backup_bytes(&mut session, &other_bytes)
+        .expect_err("restore com senha errada deve falhar");
+    assert!(err.contains("Nada foi alterado"), "erro claro: {err}");
+    assert_eq!(
+        std::fs::read(&path).expect("relê cofre"),
+        before,
+        "arquivo atual não pode ser tocado quando a validação falha"
+    );
+    assert_eq!(session.db().expect("banco em memória").num_entries(), 1);
+
+    // Backup com a mesma senha restaura normalmente.
+    let good_bytes = std::fs::read(&path).expect("ler backup válido");
+    keypassxd_lib::backup::restore_backup_bytes(&mut session, &good_bytes).expect("restore válido");
+    assert_eq!(std::fs::read(&path).expect("relê cofre"), good_bytes);
+}
+
+#[test]
+fn entry_detail_excludes_password_and_otp() {
+    let config =
+        vault::build_config_for_new_vault("argon2id", "aes256", 16, 3, 2, 1000).expect("config");
+    let mut db = keepass::db::Database::with_config(config);
+    {
+        let mut root = db.root_mut();
+        let mut entry = root.add_entry();
+        entry.set_unprotected(fields::TITLE, "Exemplo");
+        entry.set_protected(fields::PASSWORD, "s3nha-d3-teste!");
+        entry.set_protected(fields::OTP, "otpauth://totp/X?secret=JBSWY3DPEHPK3PXP");
+    }
+    let entry = db.iter_all_entries().next().expect("entrada");
+    let detail = keypassxd_lib::dto::detail_of(&entry);
+    assert!(detail.has_totp);
+    let serialized = serde_json::to_string(&detail).expect("serializar detalhe");
+    assert!(
+        !serialized.contains("s3nha-d3-teste!"),
+        "detalhe vazou a senha"
+    );
+    assert!(
+        !serialized.contains("JBSWY3DPEHPK3PXP"),
+        "detalhe vazou o segredo TOTP"
+    );
+    assert!(serialized.contains("Exemplo"));
+}
+
+#[test]
+fn external_change_blocks_save() {
+    let path = temp_path("extchange");
+    let config =
+        vault::build_config_for_new_vault("argon2id", "aes256", 16, 3, 2, 1000).expect("config");
+    let db = keepass::db::Database::with_config(config);
+    let mut session = Session {
+        path: path.clone(),
+        key: material("correta-123"),
+        db: Some(db),
+        dirty: true,
+        last_saved: None,
+        file_fingerprint: None,
+        quick_failures: 0,
+    };
+    vault::save_session(&mut session, false).expect("primeiro salvamento");
+    assert!(
+        session.file_fingerprint.is_some(),
+        "fingerprint gravado após salvar"
+    );
+
+    // Outro programa altera o arquivo em disco (conteúdo válido ou não,
+    // o fingerprint não bate mais).
+    std::fs::write(&path, b"alterado externamente").expect("escrita externa");
+    session.dirty = true;
+    let err = vault::save_session(&mut session, false)
+        .expect_err("salvamento deve ser recusado após alteração externa");
+    assert!(
+        err.starts_with(vault::EXTERNAL_CHANGE_PREFIX),
+        "erro com código EXTERNAL_CHANGE: {err}"
+    );
+    // Nada foi sobrescrito: os bytes externos continuam no disco.
+    assert_eq!(
+        std::fs::read(&path).expect("ler arquivo"),
+        b"alterado externamente"
+    );
+
+    // Remover o arquivo também bloqueia (não recria silenciosamente).
+    std::fs::remove_file(&path).expect("remover");
+    let err = vault::save_session(&mut session, false)
+        .expect_err("salvamento deve ser recusado após remoção externa");
+    assert!(
+        err.starts_with(vault::EXTERNAL_CHANGE_PREFIX),
+        "erro: {err}"
+    );
+    assert!(!path.exists());
 }
 
 #[test]

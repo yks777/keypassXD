@@ -295,6 +295,14 @@ export function renderLockScreen() {
           <div class="field"><label>Senha mestra</label><input class="input" type="password" id="lock-password" autocomplete="current-password" placeholder="Sua senha mestra"></div>
           <button class="btn primary block" type="submit" id="lock-submit">${icon("lock-open", "sm")} Desbloquear cofre</button>
         </form>
+        <div id="lock-quick-wrap" style="display:none;margin-top:16px">
+          <hr class="hr-soft">
+          <p class="small muted" style="text-align:center;margin-bottom:10px">ou use o PIN rápido configurado neste dispositivo</p>
+          <form id="lock-quick-form">
+            <div class="field"><label>PIN rápido</label><input class="input" type="password" id="lock-pin" autocomplete="off" placeholder="Seu PIN"></div>
+            <button class="btn block" type="submit" id="lock-quick-submit">${icon("key", "sm")} Desbloquear com PIN</button>
+          </form>
+        </div>
         <button class="btn ghost block" id="lock-close-vault" style="margin-top:8px">Fechar cofre e voltar ao início</button>
         <p class="small dim" style="margin-top:12px;text-align:center">O botão de Bloquear descarta os dados descriptografados da memória. Senhas nunca são salvas em texto puro.</p>
       </div>
@@ -317,6 +325,32 @@ export function renderLockScreen() {
       setButtonLoading(btn, false);
     }
   });
+  const showLockError = (msg) => {
+    const box = el.querySelector("#lock-error");
+    if (box) {
+      box.querySelector("[data-role=msg]").textContent = msg;
+      box.classList.add("show");
+    }
+  };
+  el.querySelector("#lock-quick-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = el.querySelector("#lock-quick-submit");
+    setButtonLoading(btn, true, "Desbloqueando…");
+    try {
+      S.vault = await invoke("quick_unlock_unlock", { pin: el.querySelector("#lock-pin").value });
+      el.querySelector("#lock-pin").value = "";
+      window.dispatchEvent(new CustomEvent("kpx:unlocked"));
+    } catch (err) {
+      showLockError(typeof err === "string" ? err : err?.message || "PIN incorreto.");
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  });
+  invoke("quick_unlock_status")
+    .then((on) => {
+      if (on) el.querySelector("#lock-quick-wrap").style.display = "";
+    })
+    .catch(() => {});
   el.querySelector("#lock-close-vault")?.addEventListener("click", async () => {
     try {
       await invoke("vault_close");
@@ -327,7 +361,10 @@ export function renderLockScreen() {
     S.selectedEntryId = null;
     window.dispatchEvent(new CustomEvent("kpx:closed"));
   });
-  setTimeout(() => el.querySelector("#lock-password")?.focus(), 60);
+  setTimeout(() => {
+    const quickShown = el.querySelector("#lock-quick-wrap")?.style.display !== "none";
+    (quickShown ? el.querySelector("#lock-pin") : el.querySelector("#lock-password"))?.focus();
+  }, 60);
 }
 
 /* --------------------------- Criar cofre ------------------------------ */

@@ -49,11 +49,15 @@ pub fn parse_time(s: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").ok()
 }
 
-pub fn is_favorite(custom: &std::collections::HashMap<String, keepass::db::CustomDataItem>) -> bool {
+pub fn is_favorite(
+    custom: &std::collections::HashMap<String, keepass::db::CustomDataItem>,
+) -> bool {
     matches!(custom.get(FAVORITE_KEY).and_then(|i| i.value.as_ref()), Some(CustomDataValue::String(v)) if v == "1")
 }
 
-pub fn entry_type(custom: &std::collections::HashMap<String, keepass::db::CustomDataItem>) -> String {
+pub fn entry_type(
+    custom: &std::collections::HashMap<String, keepass::db::CustomDataItem>,
+) -> String {
     match custom.get(ENTRY_TYPE_KEY).and_then(|i| i.value.as_ref()) {
         Some(CustomDataValue::String(v)) if !v.is_empty() => v.clone(),
         _ => "login".to_string(),
@@ -72,11 +76,7 @@ pub fn group_path_of(entry: &EntryRef<'_>) -> String {
     let db = entry.database();
     let mut names: Vec<String> = Vec::new();
     let mut current_id = entry.parent().id();
-    loop {
-        let group = match db.group(current_id) {
-            Some(g) => g,
-            None => break,
-        };
+    while let Some(group) = db.group(current_id) {
         match group.parent() {
             Some(parent) => {
                 names.push(group.name.clone());
@@ -178,7 +178,8 @@ pub struct EntryDetail {
     pub group_path: String,
     pub title: String,
     pub username: String,
-    pub password: String,
+    // Senha e segredo TOTP NÃO vêm no detalhe: só sob demanda
+    // (`entry_password` / `entry_otp`), como a frase crypto.
     pub url: String,
     pub notes: String,
     pub tags: Vec<String>,
@@ -190,8 +191,6 @@ pub struct EntryDetail {
     pub custom_data: Vec<FieldDto>,
     pub attachments: Vec<AttachmentDto>,
     pub has_totp: bool,
-    /// URL otpauth:// atual (segredo, mesmo nível de sensibilidade da senha).
-    pub otp: String,
     /// Apenas presença dos segredos crypto; os valores nunca vêm no detalhe.
     pub has_recovery_phrase: bool,
     pub has_wallet_passphrase: bool,
@@ -251,7 +250,6 @@ pub fn detail_of(entry: &EntryRef<'_>) -> EntryDetail {
         group_path: group_path_of(entry),
         title: entry.get(fields::TITLE).unwrap_or("").to_string(),
         username: entry.get(fields::USERNAME).unwrap_or("").to_string(),
-        password: entry.get(fields::PASSWORD).unwrap_or("").to_string(),
         url: entry.get(fields::URL).unwrap_or("").to_string(),
         notes: entry.get(fields::NOTES).unwrap_or("").to_string(),
         tags: entry.tags.clone(),
@@ -263,8 +261,10 @@ pub fn detail_of(entry: &EntryRef<'_>) -> EntryDetail {
         custom_data,
         attachments,
         has_totp: entry.get_raw_otp_value().is_some(),
-        otp: entry.get_raw_otp_value().unwrap_or("").to_string(),
-        has_recovery_phrase: !entry.get(CRYPTO_RECOVERY_PHRASE_KEY).unwrap_or("").is_empty(),
+        has_recovery_phrase: !entry
+            .get(CRYPTO_RECOVERY_PHRASE_KEY)
+            .unwrap_or("")
+            .is_empty(),
         has_wallet_passphrase: !entry.get(CRYPTO_PASSPHRASE_KEY).unwrap_or("").is_empty(),
         history_count: entry.history.as_ref().map_or(0, |h| h.get_entries().len()),
     }
@@ -285,12 +285,9 @@ pub struct GroupNode {
 
 pub fn group_node(group: &GroupRef<'_>, is_root: bool) -> GroupNode {
     let mut entries: Vec<EntrySummary> = group.entries().map(|e| summary_of(&e)).collect();
-    entries.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
-    let mut children: Vec<GroupNode> = group
-        .groups()
-        .map(|g| group_node(&g, false))
-        .collect();
-    children.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    entries.sort_by_key(|a| a.title.to_lowercase());
+    let mut children: Vec<GroupNode> = group.groups().map(|g| group_node(&g, false)).collect();
+    children.sort_by_key(|a| a.name.to_lowercase());
     let entry_count_total =
         entries.len() + children.iter().map(|c| c.entry_count_total).sum::<usize>();
     GroupNode {
@@ -404,6 +401,12 @@ pub struct VaultInfo {
     pub last_saved: Option<String>,
     pub entries: usize,
     pub groups: usize,
+    /// Rótulos da configuração do banco (KDF/cifra/compressão), vazios quando bloqueado.
+    pub kdf_label: String,
+    pub cipher_label: String,
+    pub compression_label: String,
+    /// Impressão digital curta (16 hex de SHA-256) do arquivo-chave, se houver.
+    pub keyfile_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

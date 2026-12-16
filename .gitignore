@@ -35,6 +35,15 @@ src-tauri/gen/schemas/
 dist/
 build/
 
+# ── Extensão do navegador: artefatos gerados na raiz de extension/ ─────────
+# O build.mjs espelha dist/chromium na raiz para permitir carregar a pasta
+# extension/ direto (unpacked). São arquivos gerados — não versionar.
+extension/manifest.json
+extension/panel.html
+extension/panel.css
+extension/panel.bundle.js
+extension/background.bundle.js
+
 # ── Python (Plugin-Omarchy) ────────────────────────────────────────────────
 __pycache__/
 *.py[cod]

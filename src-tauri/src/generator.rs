@@ -36,15 +36,17 @@ pub fn rand_below(n: usize) -> Result<usize, String> {
     if n == 1 {
         return Ok(0);
     }
-    // Maior múltiplo de n que cabe em u32; valores acima são rejeitados.
-    let limit = (u32::MAX as usize / n) * n + (n - 1).min(u32::MAX as usize % n);
-    let limit = if limit == 0 { usize::MAX } else { limit };
+    // Limite = maior múltiplo de n em 2^32 (exato, sem viés): valores
+    // acima são rejeitados. Em u64 porque 2^32 não cabe num u32.
+    let n64 = n as u64;
+    let limit = ((1u64 << 32) / n64) * n64;
     loop {
         let mut buf = [0u8; 4];
-        getrandom::fill(&mut buf).map_err(|_| "Falha ao acessar a fonte de aleatoriedade do sistema.".to_string())?;
-        let v = u32::from_le_bytes(buf) as usize;
+        getrandom::fill(&mut buf)
+            .map_err(|_| "Falha ao acessar a fonte de aleatoriedade do sistema.".to_string())?;
+        let v = u32::from_le_bytes(buf) as u64;
         if v < limit {
-            return Ok(v % n);
+            return Ok((v % n64) as usize);
         }
     }
 }
@@ -176,7 +178,11 @@ pub fn generate_passphrase(opts: &PassphraseOptions) -> Result<String, String> {
         return Err("Lista de palavras indisponível.".to_string());
     }
     let count = opts.words.clamp(2, 20);
-    let sep = if opts.separator.is_empty() { "-" } else { &opts.separator };
+    let sep = if opts.separator.is_empty() {
+        "-"
+    } else {
+        &opts.separator
+    };
     let mut parts: Vec<String> = Vec::with_capacity(count);
     for _ in 0..count {
         let mut w = words[rand_below(words.len())?].clone();
@@ -218,10 +224,13 @@ impl Default for PronounceableOptions {
 }
 
 const ONSETS: &[&str] = &[
-    "b", "c", "d", "f", "g", "h", "j", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z", "br", "cr",
-    "dr", "fl", "gl", "kl", "kr", "pl", "pr", "st", "tr", "sh", "ch", "th", "qu", "fr", "gr", "sm", "sn",
+    "b", "c", "d", "f", "g", "h", "j", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z", "br",
+    "cr", "dr", "fl", "gl", "kl", "kr", "pl", "pr", "st", "tr", "sh", "ch", "th", "qu", "fr", "gr",
+    "sm", "sn",
 ];
-const NUCLEI: &[&str] = &["a", "e", "i", "o", "u", "ae", "ai", "au", "ea", "ee", "ei", "ia", "io", "oa", "ou"];
+const NUCLEI: &[&str] = &[
+    "a", "e", "i", "o", "u", "ae", "ai", "au", "ea", "ee", "ei", "ia", "io", "oa", "ou",
+];
 const CODAS: &[&str] = &[
     "", "", "", "n", "r", "l", "m", "s", "t", "nd", "nt", "st", "ng", "rk", "lm", "rt", "sh", "x",
 ];
@@ -296,7 +305,10 @@ pub fn evaluate_strength(password: &str) -> StrengthDto {
         warnings.push("Comprimento abaixo de 12 caracteres.".to_string());
     }
     if classes.len() < 3 {
-        warnings.push("Use ao menos três classes de caracteres (maiúsculas, minúsculas, números e símbolos).".to_string());
+        warnings.push(
+            "Use ao menos três classes de caracteres (maiúsculas, minúsculas, números e símbolos)."
+                .to_string(),
+        );
     }
     // Sequência óbvia (abcd, 1234...)
     let bytes: Vec<char> = chars.clone();

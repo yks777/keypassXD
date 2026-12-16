@@ -138,6 +138,7 @@ function renderOptions(container) {
     setButtonLoading(e.currentTarget, true, "Aplicando…");
     try {
       const detail = await invoke("entry_detail", { entryId: id });
+      const currentOtp = await invoke("entry_otp", { entryId: id });
       await invoke("entry_update", {
         entryId: id,
         input: {
@@ -153,7 +154,7 @@ function renderOptions(container) {
           expires: detail.times.expires,
           expiry: detail.times.expiry,
           iconBuiltin: detail.icon_builtin,
-          otp: detail.otp || "",
+          otp: currentOtp || "",
           fields: detail.fields || [],
           customData: detail.custom_data || [],
         },

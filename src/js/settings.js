@@ -1,8 +1,8 @@
 /* Configurações: aparência, segurança, banco de dados, credenciais. */
 
-import { S, saveSettings, pickOpenFile, pickOpenDirectory, invoke, escapeHtml } from "./api.js";
+import { S, saveSettings, pickOpenFile, pickOpenDirectory, invoke, escapeHtml, copyText } from "./api.js";
 import { icon } from "./icons.js";
-import { toast, toastError, openModal, errorBoxHtml, showFormError, setButtonLoading } from "./ui.js";
+import { toast, toastError, openModal, confirmDialog, errorBoxHtml, showFormError, setButtonLoading } from "./ui.js";
 
 export async function renderSettings(container) {
   const s = S.settings || {};
@@ -25,9 +25,14 @@ export async function renderSettings(container) {
               ${["90", "100", "110", "120"].map((v) => `<option value="${v}" ${String(s.ui_scale) === v ? "selected" : ""}>${v}%</option>`).join("")}
             </select>
           </div>
+          <div class="field"><label>Tema</label>
+            <select class="input" id="set-theme">
+              ${[["dark", "Escuro"], ["light", "Claro"], ["system", "Sistema"]].map(([v, l]) => `<option value="${v}" ${String(s.theme || "dark") === v ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+          </div>
           <div class="field"><label>Idioma</label>
             <select class="input" id="set-language" disabled><option>Português (Brasil)</option></select>
-            <p class="hint">Outros idiomas estão no plano.</p>
+            <p class="hint">Inglês está no plano (requer extração completa das strings).</p>
           </div>
         </div>
         ${switchRow("set-sidebar", "Iniciar com a barra lateral recolhida", "Sua escolha é lembrada entre sessões.", s.sidebar_collapsed)}
@@ -50,6 +55,19 @@ export async function renderSettings(container) {
         ${switchRow("set-lock-min", "Bloquear ao minimizar", "Bloqueia o cofre quando a janela é minimizada.", s.lock_on_minimize)}
         ${switchRow("set-lock-focus", "Bloquear ao perder o foco", "Bloqueia quando outra janela recebe o foco.", s.lock_on_focus_lost)}
         ${switchRow("set-hide-pw", "Ocultar senhas por padrão", "Senhas começam ocultas e só são reveladas sob demanda.", s.hide_passwords_default)}
+        ${switchRow("set-close-tray", "Fechar a janela vai para a bandeja", "O X minimiza para o ícone da bandeja (clique para reabrir); sair de verdade pelo menu da bandeja. Desligado, fechar sai do aplicativo.", s.close_to_tray)}
+      </div>
+
+      <h2 class="section-title">${icon("lock-open", "sm")} Desbloqueio rápido</h2>
+      <div class="card">
+        <p class="small muted" style="margin-bottom:12px">PIN opcional (mínimo 8 caracteres, não só números) para reabrir este cofre depois de bloqueado, sem digitar a senha mestra. O material de chave fica cifrado (Argon2id + XChaCha20-Poly1305) no cofre de chaves do sistema (Secret Service) — a senha mestra em claro nunca é salva. Após 5 erros, só a senha mestra desbloqueia.</p>
+        <div class="row between">
+          <span class="small muted" id="set-quick-status">Verificando…</span>
+          <span class="row" style="gap:8px">
+            <button class="btn sm" id="set-quick-set">${icon("key", "sm")} Configurar PIN</button>
+            <button class="btn sm ghost" id="set-quick-remove">${icon("eraser", "sm")} Remover</button>
+          </span>
+        </div>
       </div>
 
       <h2 class="section-title">${icon("database", "sm")} Banco de dados</h2>
@@ -82,6 +100,39 @@ export async function renderSettings(container) {
           </div>
           <p class="hint">Esquecer só limpa a sugestão de abertura automática; a pasta dos cofres não é alterada.</p>
         </div>
+      </div>
+
+        <hr class="hr-soft">
+        <div class="field"><label>Derivação de chave (KDF) deste cofre</label>
+          <p class="small muted" id="set-kdf-current">${S.vault?.locked ? "Desbloqueie o cofre para ver." : `${escapeHtml(S.vault?.kdf_label || "—")} · ${escapeHtml(S.vault?.cipher_label || "")} · ${escapeHtml(S.vault?.compression_label || "")}`}</p>
+        </div>
+        <div class="grid-3">
+          <div class="field"><label>Algoritmo</label>
+            <select class="input" id="set-kdf-kind">
+              <option value="argon2id" selected>Argon2id</option>
+              <option value="argon2d">Argon2d</option>
+              <option value="aes">AES-KDF</option>
+            </select>
+          </div>
+          <div class="field"><label>Memória (MiB, Argon2)</label><input class="input" type="number" id="set-kdf-mem" min="8" max="1024" value="64"></div>
+          <div class="field"><label>Iterações (t)</label><input class="input" type="number" id="set-kdf-iter" min="1" max="100" value="3"></div>
+          <div class="field"><label>Paralelismo (p)</label><input class="input" type="number" id="set-kdf-par" min="1" max="16" value="4"></div>
+          <div class="field"><label>Rodadas (só AES-KDF)</label><input class="input" type="number" id="set-kdf-rounds" min="1000" max="100000000" value="600000"></div>
+        </div>
+        <div class="row wrap" style="gap:8px;margin-top:10px">
+          <button class="btn sm" id="set-kdf-bench">${icon("timer", "sm")} Medir esta máquina (~1s)</button>
+          <button class="btn sm primary" id="set-kdf-apply">${icon("save", "sm")} Aplicar e salvar cofre</button>
+        </div>
+        <p class="hint" id="set-kdf-bench-result">O benchmark sugere memória/iteracões mirando ~1 segundo de derivação. Aplicar regrava o cofre com os novos parâmetros (mesma senha e cifra).</p>
+      </div>
+
+      <h2 class="section-title">${icon("scroll-text", "sm")} Recuperação e suporte</h2>
+      <div class="card">
+        <div class="row wrap" style="gap:8px">
+          <button class="btn sm" id="set-emergency">${icon("file-text", "sm")} Folha de emergência (imprimir)</button>
+          <button class="btn sm ghost" id="set-diagnostics">${icon("info", "sm")} Copiar diagnóstico sem segredos</button>
+        </div>
+        <p class="hint">A folha de emergência reúne caminho do cofre, formato, KDF/cifra e a impressão digital do arquivo-chave para restaurar o acesso sem o app. Nenhum segredo é pré-preenchido.</p>
       </div>
 
       <h2 class="section-title">${icon("dices", "sm")} Gerador de senhas</h2>
@@ -129,6 +180,8 @@ export async function renderSettings(container) {
     setButtonLoading(btn, true, "Salvando…");
     try {
       await saveSettings({
+        theme: q("#set-theme").value,
+        close_to_tray: q("#set-close-tray").checked,
         ui_scale: q("#set-ui-scale").value,
         sidebar_collapsed: q("#set-sidebar").checked,
         auto_lock_minutes: Number(q("#set-autolock").value),
@@ -154,6 +207,128 @@ export async function renderSettings(container) {
   });
   q("#set-change-creds")?.addEventListener("click", openChangeCredentialsModal);
 
+  const refreshQuickStatus = async () => {
+    const host = q("#set-quick-status");
+    if (!host) return;
+    try {
+      const on = await invoke("quick_unlock_status");
+      host.textContent = on ? "PIN rápido ativo para este cofre." : "PIN rápido não configurado.";
+    } catch {
+      host.textContent = "Cofre de chaves do sistema indisponível.";
+    }
+  };
+  refreshQuickStatus();
+  q("#set-quick-remove")?.addEventListener("click", async () => {
+    try {
+      await invoke("quick_unlock_remove");
+      await saveSettings({ quick_unlock_enabled: false });
+      toast("ok", "PIN rápido removido", "O item foi apagado do cofre de chaves do sistema.");
+      refreshQuickStatus();
+    } catch (err) {
+      toastError(err, "Não foi possível remover o PIN rápido");
+    }
+  });
+  q("#set-quick-set")?.addEventListener("click", () => {
+    openModal({
+      title: "Configurar PIN rápido",
+      bodyHTML: `
+        ${errorBoxHtml("quick-error")}
+        <div class="field"><label>PIN (mínimo 8 caracteres, não só números)</label><input class="input" type="password" id="quick-pin" autocomplete="new-password" placeholder="Ex.: 371947-alfa"></div>
+        <div class="field"><label>Confirmar PIN</label><input class="input" type="password" id="quick-pin-confirm" autocomplete="new-password"></div>
+        <p class="hint">Desbloqueie a sessão atual com a senha mestra antes — o PIN é configurado com o cofre aberto.</p>`,
+      actions: [
+        { id: "cancel", label: "Cancelar", kind: "ghost" },
+        {
+          id: "ok",
+          label: "Salvar PIN no sistema",
+          kind: "primary",
+          icon: "key",
+          onClick: async (overlay, close) => {
+            const pin = overlay.querySelector("#quick-pin").value;
+            const confirm = overlay.querySelector("#quick-pin-confirm").value;
+            if (pin.length < 8) {
+              showFormError(overlay, "Use pelo menos 8 caracteres.");
+              return true;
+            }
+            if (/^\d+$/.test(pin)) {
+              showFormError(overlay, "Não use só números.");
+              return true;
+            }
+            if (pin !== confirm) {
+              showFormError(overlay, "PIN e confirmação não coincidem.");
+              return true;
+            }
+            try {
+              await invoke("quick_unlock_set", { pin });
+              await saveSettings({ quick_unlock_enabled: true });
+              close("done");
+              toast("ok", "PIN rápido ativado", "Após bloquear, reabra com o PIN ou a senha mestra.");
+              refreshQuickStatus();
+            } catch (err) {
+              showFormError(overlay, typeof err === "string" ? err : err?.message || "Não foi possível salvar o PIN.");
+              return true;
+            }
+          },
+        },
+      ],
+    });
+  });
+
+  q("#set-kdf-bench")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    setButtonLoading(btn, true, "Medindo…");
+    try {
+      const b = await invoke("vault_kdf_benchmark");
+      q("#set-kdf-kind").value = "argon2id";
+      q("#set-kdf-mem").value = b.memory_mb;
+      q("#set-kdf-iter").value = b.iterations;
+      q("#set-kdf-par").value = b.parallelism;
+      const host = q("#set-kdf-bench-result");
+      if (host) {
+        host.textContent = `Medição: 1 rodada Argon2id (64 MiB, t=1, p=4) levou ${b.elapsed_ms} ms. Sugestão aplicada nos campos: memória ${b.memory_mb} MiB, t=${b.iterations}, p=${b.parallelism}. ${b.note}`;
+      }
+    } catch (err) {
+      toastError(err, "Falha no benchmark de KDF");
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  });
+  q("#set-kdf-apply")?.addEventListener("click", async () => {
+    const ok = await confirmDialog({
+      title: "Alterar derivação de chave",
+      message: "O cofre será regravado com os parâmetros de KDF acima (mesma senha, arquivo-chave e cifra). A abertura seguinte usará a nova derivação (~1s é o alvo recomendado).",
+      confirmLabel: "Aplicar e salvar",
+    });
+    if (!ok) return;
+    try {
+      S.vault = await invoke("vault_update_kdf", {
+        kind: q("#set-kdf-kind").value,
+        memoryMb: Number(q("#set-kdf-mem").value || 64),
+        iterations: Number(q("#set-kdf-iter").value || 3),
+        parallelism: Number(q("#set-kdf-par").value || 4),
+        aesRounds: Number(q("#set-kdf-rounds").value || 600000),
+      });
+      window.dispatchEvent(new CustomEvent("kpx:vault-changed"));
+      toast("ok", "KDF atualizado", "Parâmetros aplicados e cofre salvo.");
+      renderSettings(container);
+    } catch (err) {
+      toastError(err, "Não foi possível aplicar o KDF");
+    }
+  });
+
+  q("#set-emergency")?.addEventListener("click", openEmergencySheet);
+  q("#set-diagnostics")?.addEventListener("click", async () => {
+    try {
+      const d = await invoke("get_diagnostics");
+      d.quick_unlock_enabled = !!S.settings?.quick_unlock_enabled;
+      d.theme = S.settings?.theme || "dark";
+      await copyText(JSON.stringify(d, null, 2));
+      toast("ok", "Diagnóstico copiado", "Sem caminhos completos, senhas ou conteúdo de entradas.");
+    } catch (err) {
+      toastError(err, "Não foi possível gerar o diagnóstico");
+    }
+  });
+
   try {
     const info = await invoke("get_app_info");
     const host = q("#set-app-info");
@@ -176,6 +351,57 @@ function switchRow(id, title, desc, checked) {
       <span class="sw-text"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(desc)}</span></span>
       <input type="checkbox" id="${id}" ${checked ? "checked" : ""}>
     </div>`;
+}
+
+function openEmergencySheet() {
+  const v = S.vault || {};
+  const today = new Date().toLocaleDateString("pt-BR");
+  openModal({
+    title: "Folha de emergência",
+    wide: true,
+    bodyHTML: `
+      <div class="emergency-sheet">
+        <h2>KeyPassXD — folha de emergência</h2>
+        <p class="small">Gerada em ${escapeHtml(today)}. Guarde em local seguro e separado do computador.
+        Se você perder a senha mestra <strong>e</strong> o arquivo-chave, ninguém recupera o cofre — nem nós.</p>
+        <table class="table" style="margin-top:12px">
+          <tbody>
+            <tr><td class="muted">Cofre</td><td>${escapeHtml(v.name || "—")}</td></tr>
+            <tr><td class="muted">Arquivo</td><td class="mono">${escapeHtml(v.path || "—")}</td></tr>
+            <tr><td class="muted">Formato</td><td>${escapeHtml(v.format_version || "—")}</td></tr>
+            <tr><td class="muted">KDF / cifra</td><td>${escapeHtml(v.kdf_label || "—")} · ${escapeHtml(v.cipher_label || "")} · ${escapeHtml(v.compression_label || "")}</td></tr>
+            <tr><td class="muted">Arquivo-chave</td><td>${v.keyfile_fingerprint ? `impressão digital curta: <span class="mono">${escapeHtml(v.keyfile_fingerprint)}</span>` : "não usado"}</td></tr>
+            <tr><td class="muted">Entradas no último salvamento</td><td>${v.entries ?? "—"}</td></tr>
+          </tbody>
+        </table>
+        <h3 style="margin-top:18px">Para restaurar o acesso</h3>
+        <ol class="small" style="line-height:1.7;margin-left:18px">
+          <li>Instale o KeyPassXD (mesmo AppImage) em qualquer Linux.</li>
+          <li>Copie o arquivo <span class="mono">.kdbx</span> do backup para este computador.</li>
+          <li>Abra o cofre com a senha mestra abaixo e o arquivo-chave, se houver.</li>
+        </ol>
+        <h3 style="margin-top:18px">Preencha à mão</h3>
+        <p class="small muted">Senha mestra:</p>
+        <div class="emergency-line"></div>
+        <p class="small muted" style="margin-top:10px">Onde guardei o arquivo-chave (se usar):</p>
+        <div class="emergency-line"></div>
+        <p class="small muted" style="margin-top:10px">Onde guardei um backup atualizado do .kdbx:</p>
+        <div class="emergency-line"></div>
+      </div>`,
+    actions: [
+      { id: "close", label: "Fechar", kind: "ghost" },
+      {
+        id: "print",
+        label: "Imprimir folha",
+        kind: "primary",
+        icon: "file-text",
+        onClick: () => {
+          window.print();
+          return true;
+        },
+      },
+    ],
+  });
 }
 
 function openChangeCredentialsModal() {

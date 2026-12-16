@@ -66,13 +66,9 @@ if [ -n "$BUNDLE" ]; then
   else
     ./node_modules/.bin/tauri build --bundles appimage
   fi
-  APPIMAGE="$(find src-tauri/target/release/bundle/appimage src-tauri/target/debug/bundle/appimage -name '*.AppImage' -type f 2>/dev/null | head -n 1)"
+  APPIMAGE="$(find src-tauri/target/release/bundle/appimage src-tauri/target/debug/bundle/appimage -name 'KeyPassXD_*.AppImage' -type f 2>/dev/null | head -n 1 || true)"
   if [ -z "$APPIMAGE" ]; then
     echo "ERRO: nenhum AppImage do KeyPassXD encontrado em bundle/appimage." >&2
-    exit 1
-  fi
-  if [ -z "$APPIMAGE" ]; then
-    echo "ERRO: nenhum AppImage foi gerado." >&2
     exit 1
   fi
   cp "$APPIMAGE" "$ROOT/KeyPassXD.AppImage"

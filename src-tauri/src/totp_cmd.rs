@@ -55,6 +55,20 @@ fn clean_secret(secret: &str) -> String {
         .to_ascii_uppercase()
 }
 
+/// Segredo bruto (URL `otpauth://` ou base32) sob demanda — usado pelo
+/// editor de entrada. Nunca vem no `entry_detail`.
+#[tauri::command]
+pub fn entry_otp(state: tauri::State<'_, AppState>, entry_id: String) -> Result<String, String> {
+    let id = parse_entry_id(&entry_id)?;
+    state.with_session(|session| {
+        let db = session.db()?;
+        let entry = db
+            .entry(id)
+            .ok_or_else(|| "Entrada não encontrada.".to_string())?;
+        Ok(entry.get_raw_otp_value().unwrap_or("").to_string())
+    })
+}
+
 #[tauri::command]
 pub fn totp_get(
     state: tauri::State<'_, AppState>,
@@ -104,8 +118,8 @@ fn build_otpauth_url(input: &TotpSetInput) -> Result<String, String> {
     let raw = input.secret.trim();
     if raw.to_ascii_lowercase().starts_with("otpauth://") {
         // Valida antes de gravar.
-        let _: keepass::db::TOTP = keepass::db::TOTP::from_str(raw)
-            .map_err(|_| "URL otpauth inválida.".to_string())?;
+        let _: keepass::db::TOTP =
+            keepass::db::TOTP::from_str(raw).map_err(|_| "URL otpauth inválida.".to_string())?;
         return Ok(raw.to_string());
     }
     let secret = clean_secret(raw);
@@ -133,8 +147,8 @@ fn build_otpauth_url(input: &TotpSetInput) -> Result<String, String> {
         url.push_str(&format!("&issuer={}", url_encode(input.issuer.trim())));
     }
     // Valida o segredo (base32) montando o objeto.
-    let _: keepass::db::TOTP =
-        keepass::db::TOTP::from_str(&url).map_err(|_| "Segredo TOTP inválido (esperado base32).".to_string())?;
+    let _: keepass::db::TOTP = keepass::db::TOTP::from_str(&url)
+        .map_err(|_| "Segredo TOTP inválido (esperado base32).".to_string())?;
     Ok(url)
 }
 
@@ -200,11 +214,24 @@ pub fn totp_remove(
     vault::after_mutation(&app, &state)
 }
 
+fn render_qr_svg(text: &str) -> Result<String, String> {
+    let qr = qrcode::QrCode::new(text.as_bytes())
+        .map_err(|_| "Não foi possível gerar o código QR.".to_string())?;
+    Ok(qr.render::<qrcode::render::svg::Color>().build())
+}
+
+/// QR Code SVG genérico e local de um texto qualquer (ex.: payload de rede
+/// Wi-Fi `WIFI:T:WPA;S:...;P:...;`). O texto nunca sai da máquina.
 #[tauri::command]
-pub fn totp_qr(
-    state: tauri::State<'_, AppState>,
-    entry_id: String,
-) -> Result<String, String> {
+pub fn qr_svg(text: String) -> Result<String, String> {
+    if text.is_empty() || text.len() > 2048 {
+        return Err("Texto inválido para código QR.".to_string());
+    }
+    render_qr_svg(&text)
+}
+
+#[tauri::command]
+pub fn totp_qr(state: tauri::State<'_, AppState>, entry_id: String) -> Result<String, String> {
     let id = parse_entry_id(&entry_id)?;
     state.with_session(|session| {
         let db = session.db()?;
@@ -215,8 +242,6 @@ pub fn totp_qr(
         if raw.is_empty() {
             return Err("Esta entrada não possui configuração TOTP.".to_string());
         }
-        let qr = qrcode::QrCode::new(raw.as_bytes())
-            .map_err(|_| "Não foi possível gerar o código QR.".to_string())?;
-        Ok(qr.render::<qrcode::render::svg::Color>().build())
+        render_qr_svg(&raw)
     })
 }

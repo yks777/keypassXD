@@ -6,14 +6,16 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use keepass::db::{
-    fields, CustomDataItem, CustomDataValue, Database, EntryId, EntryMut, EntryRef, GroupId, GroupRef, Times, Value,
+    fields, CustomDataItem, CustomDataValue, Database, EntryId, EntryMut, EntryRef, GroupId,
+    GroupRef, Times, Value,
 };
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::dto::*;
-use crate::state::{AppState};
+use crate::state::AppState;
 use crate::vault;
 
 pub fn parse_entry_id(s: &str) -> Result<EntryId, String> {
@@ -78,7 +80,7 @@ pub fn snapshot_entry(entry: &EntryRef<'_>) -> DeepEntry {
         },
         title: d.title,
         username: d.username,
-        password: d.password,
+        password: entry.get(fields::PASSWORD).unwrap_or("").to_string(),
         url: d.url,
         notes: d.notes,
         tags: d.tags,
@@ -92,7 +94,13 @@ pub fn snapshot_entry(entry: &EntryRef<'_>) -> DeepEntry {
         otp: entry.get_raw_otp_value().map(|s| s.to_string()),
         attachments: entry
             .attachments_named()
-            .map(|(name, att)| (name.to_string(), att.data.get().clone(), att.data.is_protected()))
+            .map(|(name, att)| {
+                (
+                    name.to_string(),
+                    att.data.get().clone(),
+                    att.data.is_protected(),
+                )
+            })
             .collect(),
     }
 }
@@ -156,9 +164,7 @@ fn apply_to_entry(entry: &mut EntryMut<'_>, data: &ApplyData) {
         .fields
         .keys()
         .filter(|k| {
-            !fields::KNOWN_FIELDS.contains(&k.as_str())
-                && *k != fields::OTP
-                && !is_crypto_field(k)
+            !fields::KNOWN_FIELDS.contains(&k.as_str()) && *k != fields::OTP && !is_crypto_field(k)
         })
         .cloned()
         .collect();
@@ -190,7 +196,12 @@ fn apply_to_entry(entry: &mut EntryMut<'_>, data: &ApplyData) {
         set_or_remove_field(entry, CRYPTO_NETWORK_KEY, &c.network, false);
         set_or_remove_field(entry, CRYPTO_WALLET_SOFTWARE_KEY, &c.wallet_software, false);
         set_or_remove_field(entry, CRYPTO_PUBLIC_ADDRESS_KEY, &c.public_address, false);
-        set_or_remove_field(entry, CRYPTO_EXTENDED_PUBLIC_KEY, &c.extended_public_key, false);
+        set_or_remove_field(
+            entry,
+            CRYPTO_EXTENDED_PUBLIC_KEY,
+            &c.extended_public_key,
+            false,
+        );
         set_or_remove_field(entry, CRYPTO_DERIVATION_PATH_KEY, &c.derivation_path, false);
     }
 
@@ -444,8 +455,6 @@ pub fn entry_create(
         let mut entry = group.add_entry();
         apply_to_entry(&mut entry, &apply);
         let id = entry.id();
-        drop(entry);
-        drop(group);
         let created = db
             .entry(id)
             .ok_or_else(|| "Entrada não encontrada.".to_string())?;
@@ -511,7 +520,6 @@ pub fn entry_delete(
             .entry(id)
             .ok_or_else(|| "Entrada não encontrada.".to_string())?;
         let parent = entry.parent().id();
-        drop(entry);
         match recycle_id {
             Some(rid) if rid != parent => {
                 db.entry_mut(id)
@@ -685,7 +693,8 @@ pub fn entry_restore_history(
         entry.track_changes().edit(|tracked| {
             let mut m = tracked.as_mut();
             // Anexos da versão restaurada.
-            let wanted: HashSet<String> = deep.attachments.iter().map(|(n, _, _)| n.clone()).collect();
+            let wanted: HashSet<String> =
+                deep.attachments.iter().map(|(n, _, _)| n.clone()).collect();
             let current: Vec<String> = m
                 .as_ref()
                 .attachments_named()
@@ -699,7 +708,6 @@ pub fn entry_restore_history(
             apply_to_entry(&mut m, &apply);
             m.times.last_modification = Some(Times::now());
         });
-        drop(entry);
         let mut entry2 = db
             .entry_mut(id)
             .ok_or_else(|| "Entrada não encontrada.".to_string())?;
@@ -777,8 +785,18 @@ pub fn attachment_add(
 ) -> Result<Vec<AttachmentDto>, String> {
     let id = parse_entry_id(&entry_id)?;
     let path = Path::new(&file_path);
+    const MAX_ATTACHMENT_BYTES: u64 = 256 * 1024 * 1024;
+    if std::fs::metadata(path)
+        .map(|m| m.len() > MAX_ATTACHMENT_BYTES)
+        .unwrap_or(false)
+    {
+        return Err("Anexo maior que 256 MiB.".to_string());
+    }
     let bytes = std::fs::read(path)
         .map_err(|_| "Não foi possível ler o arquivo selecionado.".to_string())?;
+    if bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
+        return Err("Anexo maior que 256 MiB.".to_string());
+    }
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -841,6 +859,69 @@ pub fn attachment_save_to(
         Ok(att.data.get().clone())
     })?;
     vault::atomic_write(Path::new(&dest_path), &bytes)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AttachmentContent {
+    pub name: String,
+    pub mime: String,
+    pub data_base64: String,
+    pub size: usize,
+}
+
+/// Conteúdo de um anexo para pré-visualização na UI (imagens/texto, ≤ 2 MiB).
+/// Outros tipos devem ser salvos em disco com `attachment_save_to`.
+#[tauri::command]
+pub fn attachment_content(
+    state: tauri::State<'_, AppState>,
+    entry_id: String,
+    name: String,
+) -> Result<AttachmentContent, String> {
+    const MAX_PREVIEW: usize = 2 * 1024 * 1024;
+    let mime = match Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "txt" | "log" => "text/plain",
+        "md" => "text/markdown",
+        "json" => "application/json",
+        _ => {
+            return Err("Pré-visualização disponível apenas para imagens e texto. \
+                 Use \"Salvar\" para baixar este anexo."
+                .to_string())
+        }
+    };
+    let id = parse_entry_id(&entry_id)?;
+    let bytes = state.with_session(|session| {
+        let db = session.db()?;
+        let entry = db
+            .entry(id)
+            .ok_or_else(|| "Entrada não encontrada.".to_string())?;
+        let att = entry
+            .attachment_by_name(&name)
+            .ok_or_else(|| "Anexo não encontrado.".to_string())?;
+        Ok(att.data.get().clone())
+    })?;
+    if bytes.len() > MAX_PREVIEW {
+        return Err(
+            "Anexo maior que 2 MiB: pré-visualização indisponível. Use \"Salvar\".".to_string(),
+        );
+    }
+    let size = bytes.len();
+    Ok(AttachmentContent {
+        name,
+        mime: mime.to_string(),
+        data_base64: BASE64.encode(&bytes),
+        size,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1011,7 +1092,12 @@ fn snapshot_group(group: &GroupRef<'_>) -> DeepGroup {
     }
 }
 
-fn insert_deep_group(db: &mut Database, parent: GroupId, deep: &DeepGroup, is_copy: bool) -> Result<GroupId, String> {
+fn insert_deep_group(
+    db: &mut Database,
+    parent: GroupId,
+    deep: &DeepGroup,
+    is_copy: bool,
+) -> Result<GroupId, String> {
     let new_id = {
         let mut p = db
             .group_mut(parent)
@@ -1074,19 +1160,117 @@ pub fn entry_matches_query(entry: &EntryRef<'_>, q: &str) -> bool {
     }
     let haystacks: Vec<String> = vec![
         entry.get(fields::TITLE).unwrap_or("").to_ascii_lowercase(),
-        entry.get(fields::USERNAME).unwrap_or("").to_ascii_lowercase(),
+        entry
+            .get(fields::USERNAME)
+            .unwrap_or("")
+            .to_ascii_lowercase(),
         entry.get(fields::URL).unwrap_or("").to_ascii_lowercase(),
         entry.get(fields::NOTES).unwrap_or("").to_ascii_lowercase(),
         entry.tags.join(" ").to_ascii_lowercase(),
-        crate::dto::group_path_of(&entry).to_ascii_lowercase(),
+        crate::dto::group_path_of(entry).to_ascii_lowercase(),
         entry_type(&entry.custom_data).to_ascii_lowercase(),
     ];
     if haystacks.iter().any(|h| h.contains(q)) {
         return true;
     }
     entry.fields.iter().any(|(k, v)| {
+        // Senha e segredo TOTP nunca entram no haystack de busca.
         !is_crypto_secret_field(k)
+            && k != fields::PASSWORD
+            && k != fields::OTP
             && (k.to_ascii_lowercase().contains(q) || v.get().to_ascii_lowercase().contains(q))
+    })
+}
+
+/// Token da busca avançada. Operadores (todos combinados com E):
+/// `tag:<valor>`, `type:<id>`, `fav:true|false`, `has:totp`,
+/// `updated:>AAAA-MM-DD` (também `<`, `>=`, `<=`, `=`). O resto é texto livre.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SearchToken {
+    Text(String),
+    Tag(String),
+    Type(String),
+    Fav(bool),
+    HasTotp,
+    Updated { op: String, date: String },
+}
+
+pub fn parse_search_tokens(query: &str) -> Vec<SearchToken> {
+    query
+        .split_whitespace()
+        .map(|raw| raw.to_ascii_lowercase())
+        .filter_map(|tok| {
+            if let Some(v) = tok.strip_prefix("tag:") {
+                (!v.is_empty()).then(|| SearchToken::Tag(v.to_string()))
+            } else if let Some(v) = tok.strip_prefix("type:") {
+                (!v.is_empty()).then(|| SearchToken::Type(v.to_string()))
+            } else if tok == "fav:true" || tok == "fav:sim" || tok == "fav:1" {
+                Some(SearchToken::Fav(true))
+            } else if tok == "fav:false" || tok == "fav:não" || tok == "fav:0" {
+                Some(SearchToken::Fav(false))
+            } else if tok == "has:totp" {
+                Some(SearchToken::HasTotp)
+            } else if let Some(v) = tok.strip_prefix("updated:") {
+                let (op, date) = if let Some(d) = v.strip_prefix(">=") {
+                    (">=", d)
+                } else if let Some(d) = v.strip_prefix("<=") {
+                    ("<=", d)
+                } else if let Some(d) = v.strip_prefix('>') {
+                    (">", d)
+                } else if let Some(d) = v.strip_prefix('<') {
+                    ("<", d)
+                } else if let Some(d) = v.strip_prefix('=') {
+                    ("=", d)
+                } else {
+                    ("=", v)
+                };
+                let date = date.chars().take(10).collect::<String>();
+                let valid = date.len() == 10
+                    && date.chars().enumerate().all(|(i, c)| {
+                        if i == 4 || i == 7 {
+                            c == '-'
+                        } else {
+                            c.is_ascii_digit()
+                        }
+                    });
+                valid.then(|| SearchToken::Updated {
+                    op: op.to_string(),
+                    date,
+                })
+            } else {
+                Some(SearchToken::Text(tok))
+            }
+        })
+        .collect()
+}
+
+fn entry_matches_tokens(
+    entry: &EntryRef<'_>,
+    summary: &EntrySummary,
+    tokens: &[SearchToken],
+) -> bool {
+    tokens.iter().all(|tok| match tok {
+        SearchToken::Text(t) => entry_matches_query(entry, t),
+        SearchToken::Tag(t) => summary
+            .tags
+            .iter()
+            .any(|tag| tag.to_ascii_lowercase() == *t),
+        SearchToken::Type(t) => summary.entry_type.to_ascii_lowercase() == *t,
+        SearchToken::Fav(f) => summary.favorite == *f,
+        SearchToken::HasTotp => summary.has_totp,
+        SearchToken::Updated { op, date } => match &summary.last_modification {
+            Some(ts) => {
+                let day = &ts[..ts.len().min(10)];
+                match op.as_str() {
+                    ">" => day > date.as_str(),
+                    "<" => day < date.as_str(),
+                    ">=" => day >= date.as_str(),
+                    "<=" => day <= date.as_str(),
+                    _ => day == date.as_str(),
+                }
+            }
+            None => false,
+        },
     })
 }
 
@@ -1095,19 +1279,20 @@ pub fn search_entries(
     state: tauri::State<'_, AppState>,
     query: String,
 ) -> Result<Vec<EntrySummary>, String> {
-    let q = query.trim().to_ascii_lowercase();
+    let tokens = parse_search_tokens(query.trim());
     state.with_session(|session| {
         let db = session.db()?;
         let mut out: Vec<EntrySummary> = Vec::new();
         for entry in db.iter_all_entries() {
-            if entry_matches_query(&entry, &q) {
-                out.push(summary_of(&entry));
+            let summary = summary_of(&entry);
+            if entry_matches_tokens(&entry, &summary, &tokens) {
+                out.push(summary);
             }
             if out.len() >= 500 {
                 break;
             }
         }
-        out.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        out.sort_by_key(|a| a.title.to_lowercase());
         Ok(out)
     })
 }
@@ -1173,5 +1358,30 @@ mod tests {
         let entry = db.entry(id).expect("entrada");
         assert_eq!(entry.get(CRYPTO_RECOVERY_PHRASE_KEY), None);
         assert_eq!(entry.get(CRYPTO_NETWORK_KEY), None);
+    }
+
+    #[test]
+    fn search_token_parsing() {
+        let toks = parse_search_tokens(
+            "Banco tag:Pessoal type:login fav:true has:totp updated:>2026-01-15 foo:bar",
+        );
+        assert_eq!(
+            toks,
+            vec![
+                SearchToken::Text("banco".to_string()),
+                SearchToken::Tag("pessoal".to_string()),
+                SearchToken::Type("login".to_string()),
+                SearchToken::Fav(true),
+                SearchToken::HasTotp,
+                SearchToken::Updated {
+                    op: ">".to_string(),
+                    date: "2026-01-15".to_string(),
+                },
+                SearchToken::Text("foo:bar".to_string()),
+            ]
+        );
+        // Operador/data inválidos são descartados, texto livre permanece.
+        let toks = parse_search_tokens("updated:>ontem vale");
+        assert_eq!(toks, vec![SearchToken::Text("vale".to_string())]);
     }
 }
