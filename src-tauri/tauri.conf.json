@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "KeyPassXD",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "com.keypassxd.app",
   "build": {
     "frontendDist": "../src",
@@ -42,12 +42,7 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "resources": [],
-    "linux": {
-      "deb": {
-        "depends": []
-      }
-    }
+    "resources": []
   },
   "plugins": {}
 }
