@@ -614,6 +614,37 @@ pub fn entry_set_favorite(
     vault::after_mutation(&app, &state)
 }
 
+#[tauri::command]
+pub fn entry_set_category(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    entry_id: String,
+    category: String,
+) -> Result<(), String> {
+    let id = parse_entry_id(&entry_id)?;
+    let category = category.trim();
+    state.with_session(|session| {
+        let db = session.db_mut()?;
+        let mut entry = db
+            .entry_mut(id)
+            .ok_or_else(|| "Entrada não encontrada.".to_string())?;
+        if category.is_empty() {
+            entry.custom_data.remove(CATEGORY_KEY);
+        } else {
+            entry.custom_data.insert(
+                CATEGORY_KEY.to_string(),
+                CustomDataItem {
+                    value: Some(CustomDataValue::String(category.to_string())),
+                    last_modification_time: Some(Times::now()),
+                },
+            );
+        }
+        entry.fields.remove(CATEGORY_KEY);
+        Ok(())
+    })?;
+    vault::after_mutation(&app, &state)
+}
+
 // ---------------------------------------------------------------------------
 // Histórico
 // ---------------------------------------------------------------------------

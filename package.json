@@ -1,14 +1,33 @@
 {
-  "name": "keypassxd",
-  "version": "1.0.0",
+  "name": "keypassxd-preview",
   "private": true,
-  "description": "KeyPassXD — gerenciador de senhas local, offline e compatível com KDBX. Ferramentas de build apenas; o aplicativo em execução não usa a rede.",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "KeyPassXD — Frontend Design Preview (visual prototype, no real backend)",
   "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "dev:tauri": "vite --host 0.0.0.0 --port 1420 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
     "tauri": "tauri",
-    "build": "tauri build",
     "build:appimage": "tauri build --bundles appimage"
   },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "lucide-react": "^1.93.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
   "devDependencies": {
-    "@tauri-apps/cli": "^2"
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@tauri-apps/cli": "^2",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
   }
 }

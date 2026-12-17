@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub const FAVORITE_KEY: &str = "KeyPassXD.Favorite";
 pub const ENTRY_TYPE_KEY: &str = "KeyPassXD.Type";
+pub const CATEGORY_KEY: &str = "KeyPassXD.Category";
 
 /// Campos de carteiras crypto (nomes legíveis também no KeePassXC).
 /// Segredos são protegidos e reservados: nunca aparecem em resumos, detalhe,
@@ -91,6 +92,16 @@ pub fn is_favorite(
     matches!(custom.get(FAVORITE_KEY).and_then(|i| i.value.as_ref()), Some(CustomDataValue::String(v)) if v == "1")
 }
 
+pub fn custom_string(
+    custom: &std::collections::HashMap<String, keepass::db::CustomDataItem>,
+    key: &str,
+) -> String {
+    match custom.get(key).and_then(|i| i.value.as_ref()) {
+        Some(CustomDataValue::String(value)) if !value.is_empty() => value.clone(),
+        _ => String::new(),
+    }
+}
+
 pub fn entry_type(
     custom: &std::collections::HashMap<String, keepass::db::CustomDataItem>,
 ) -> String {
@@ -136,6 +147,8 @@ pub struct EntrySummary {
     pub tags: Vec<String>,
     pub favorite: bool,
     pub entry_type: String,
+    /// Categoria do usuário (campo customizado `KeyPassXD.Category`), vazio se ausente.
+    pub category: String,
     /// Rede pública da carteira crypto (vazio fora do tipo crypto).
     pub network: String,
     pub icon_builtin: Option<usize>,
@@ -154,6 +167,16 @@ pub fn summary_of(entry: &EntryRef<'_>) -> EntrySummary {
     } else {
         String::new()
     };
+    let custom_category = custom_string(&entry.custom_data, CATEGORY_KEY);
+    let category = if !custom_category.is_empty() {
+        custom_category
+    } else {
+        entry
+            .get(CATEGORY_KEY)
+            .map(|value| value.to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_default()
+    };
     EntrySummary {
         id: entry.id().uuid().to_string(),
         group_id: entry.parent().id().uuid().to_string(),
@@ -164,6 +187,7 @@ pub fn summary_of(entry: &EntryRef<'_>) -> EntrySummary {
         tags: entry.tags.clone(),
         favorite: is_favorite(&entry.custom_data),
         entry_type: etype,
+        category,
         network,
         icon_builtin: icon_builtin(entry.icon()),
         has_totp: entry.get_raw_otp_value().is_some(),

@@ -4,10 +4,10 @@
   "version": "1.0.0",
   "identifier": "com.keypassxd.app",
   "build": {
-    "frontendDist": "../src",
+    "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "",
-    "beforeDevCommand": ""
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev:tauri"
   },
   "app": {
     "withGlobalTauri": true,
@@ -15,10 +15,10 @@
       {
         "label": "main",
         "title": "KeyPassXD",
-        "width": 1320,
-        "height": 840,
-        "minWidth": 920,
-        "minHeight": 600,
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 640,
         "resizable": true,
         "fullscreen": false,
         "center": true
