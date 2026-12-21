@@ -17,8 +17,8 @@
         "title": "KeyPassXD",
         "width": 1320,
         "height": 840,
-        "minWidth": 920,
-        "minHeight": 600,
+        "minWidth": 480,
+        "minHeight": 520,
         "resizable": true,
         "fullscreen": false,
         "center": true

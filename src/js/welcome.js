@@ -137,9 +137,10 @@ export function renderOpenScreen(target) {
   const fileName = typeof target === "string" ? path.split(/[/\\]/).pop() || path : target?.file_name || path;
   const stem = fileName.replace(/\.kdbx$/i, "");
   el.innerHTML = `
-    <div class="auth-card">
+    <div class="auth-card card">
       <div class="auth-head">
         <div class="welcome-logo">${icon("lock-open")}</div>
+        <p class="welcome-eyebrow">KeyPassXD — cofre local</p>
         <h1>Abrir cofre</h1>
         <p><span class="mono">${escapeHtml(stem)}</span></p>
         <p class="small dim mono" style="word-break:break-all">${escapeHtml(path)}</p>
@@ -158,6 +159,16 @@ export function renderOpenScreen(target) {
         <p class="small dim" style="margin-top:12px;text-align:center">Senhas nunca são salvas em texto puro. Em caso de erro, nada é revelado sobre qual credencial falhou.</p>
       </div>
     </div>`;
+  // Cofre lembrado que usa arquivo-chave: pré-preenche o campo com o caminho
+  // (nunca o conteúdo) para a abertura não parecer "senha errada".
+  const rememberedKeyfile =
+    S.settings?.last_keyfile_path && S.settings?.last_vault_path === path
+      ? S.settings.last_keyfile_path
+      : "";
+  if (rememberedKeyfile) {
+    const kf = el.querySelector("#open-keyfile");
+    if (kf && !kf.value) kf.value = rememberedKeyfile;
+  }
   el.querySelector("#open-pick-keyfile")?.addEventListener("click", async () => {
     try {
       const p = await pickOpenFile("Arquivo-chave", []);
@@ -252,6 +263,7 @@ export function renderWelcome() {
     <div class="screen-inner">
       <div class="welcome-hero">
         <div class="welcome-logo">${logo()}</div>
+        <p class="welcome-eyebrow">Local · Offline · KDBX</p>
         <h1>KeyPassXD</h1>
         <p>Seu gerenciador de senhas 100% local, offline e sem contas.<br>Compatível com bancos KDBX do KeePassXC.</p>
         <div class="welcome-actions">
@@ -283,9 +295,10 @@ export function renderLockScreen() {
   const el = document.getElementById("screen-lock");
   if (!el) return;
   el.innerHTML = `
-    <div class="auth-card">
+    <div class="auth-card card">
       <div class="auth-head">
         <div class="welcome-logo">${icon("lock")}</div>
+        <p class="welcome-eyebrow">KeyPassXD — cofre bloqueado</p>
         <h1>Cofre bloqueado</h1>
         <p>${escapeHtml(S.vault?.path || "")}</p>
       </div>
@@ -293,6 +306,14 @@ export function renderLockScreen() {
         ${errorBoxHtml("lock-error")}
         <form id="lock-form">
           <div class="field"><label>Senha mestra</label><input class="input" type="password" id="lock-password" autocomplete="current-password" placeholder="Sua senha mestra"></div>
+          <div class="field" id="lock-keyfile-wrap" style="display:none">
+            <label>Arquivo-chave</label>
+            <div class="input-group">
+              <input class="input mono" id="lock-keyfile" autocomplete="off" placeholder="Nenhum arquivo-chave">
+              <button type="button" class="btn" id="lock-pick-keyfile">${icon("file-key-2", "sm")} Escolher</button>
+            </div>
+            <p class="hint">Este cofre usa arquivo-chave além da senha mestra. O caminho é lembrado e pré-preenchido: se o arquivo mudou de lugar, selecione-o novamente.</p>
+          </div>
           <button class="btn primary block" type="submit" id="lock-submit">${icon("lock-open", "sm")} Desbloquear cofre</button>
         </form>
         <div id="lock-quick-wrap" style="display:none;margin-top:16px">
@@ -307,12 +328,34 @@ export function renderLockScreen() {
         <p class="small dim" style="margin-top:12px;text-align:center">O botão de Bloquear descarta os dados descriptografados da memória. Senhas nunca são salvas em texto puro.</p>
       </div>
     </div>`;
+  // Cofres com 2º fator: revela o campo de arquivo-chave (caminho lembrado
+  // pela sessão, não o conteúdo — os bytes são descartados no bloqueio).
+  const keyfilePath = S.vault?.keyfile_path;
+  if (keyfilePath || S.vault?.keyfile_fingerprint) {
+    const wrap = el.querySelector("#lock-keyfile-wrap");
+    if (wrap) {
+      wrap.style.display = "";
+      const input = el.querySelector("#lock-keyfile");
+      if (input && !input.value) input.value = keyfilePath || "";
+    }
+  }
+  el.querySelector("#lock-pick-keyfile")?.addEventListener("click", async () => {
+    try {
+      const p = await pickOpenFile("Arquivo-chave", []);
+      if (p) el.querySelector("#lock-keyfile").value = p;
+    } catch (err) {
+      toastError(err, "Não foi possível abrir o seletor de arquivo");
+    }
+  });
   el.querySelector("#lock-form")?.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const btn = el.querySelector("#lock-submit");
     setButtonLoading(btn, true, "Desbloqueando…");
     try {
-      S.vault = await invoke("vault_unlock", { password: el.querySelector("#lock-password").value });
+      S.vault = await invoke("vault_unlock", {
+        password: el.querySelector("#lock-password").value,
+        keyfilePath: el.querySelector("#lock-keyfile")?.value.trim() || null,
+      });
       el.querySelector("#lock-password").value = "";
       window.dispatchEvent(new CustomEvent("kpx:unlocked"));
     } catch (err) {
@@ -377,6 +420,7 @@ export function createVaultModal(opts = {}) {
     wide: true,
     bodyHTML: `
       ${errorBoxHtml()}
+      <h4 class="form-section-title">${icon("database", "sm")} Cofre e credenciais</h4>
       <div class="grid-2">
         <div class="field"><label>Nome do cofre *</label><input class="input" id="cv-name" placeholder="Ex.: Cofre principal"></div>
         <div class="field"><label>Salvar em *</label>
@@ -390,7 +434,8 @@ export function createVaultModal(opts = {}) {
         <div class="input-group"><input class="input mono" id="cv-keyfile" placeholder="Nenhum arquivo-chave"><button type="button" class="btn" id="cv-pick-keyfile">${icon("file-key-2", "sm")} Escolher</button></div>
         <p class="hint">A combinação senha + arquivo-chave só abre com os dois. Guarde a cópia do arquivo-chave em local seguro.</p>
       </div>
-      <div class="grid-3">
+      <h4 class="form-section-title">${icon("lock", "sm")} Criptografia do banco</h4>
+      <div class="grid-3" id="cv-crypto-grid">
         <div class="field"><label>Derivação de chave (KDF)</label>
           <select class="input" id="cv-kdf">
             <option value="argon2id" selected>Argon2id (recomendado)</option>
@@ -562,9 +607,27 @@ export async function openVaultModal(opts = {}) {
     ],
     onOpen: (overlay) => {
       const q = (s) => overlay.querySelector(s);
+      // Cofre lembrado que usa arquivo-chave: pré-preenche o caminho (nunca o
+      // conteúdo) sempre que o campo do cofre aponta para o último aberto.
+      const syncKeyfile = () => {
+        const kf = q("#op-keyfile");
+        if (!kf || kf.value) return;
+        if (
+          S.settings?.last_keyfile_path &&
+          S.settings?.last_vault_path &&
+          q("#op-path").value.trim() === S.settings.last_vault_path
+        ) {
+          kf.value = S.settings.last_keyfile_path;
+        }
+      };
+      syncKeyfile();
+      q("#op-path").addEventListener("input", syncKeyfile);
       q("#op-pick").addEventListener("click", async () => {
         const p = await pickOpenFile("Abrir cofre", [{ name: "KeePass (KDBX)", extensions: ["kdbx", "kdbx3", "kdbx4"] }]);
-        if (p) q("#op-path").value = p;
+        if (p) {
+          q("#op-path").value = p;
+          syncKeyfile();
+        }
       });
       q("#op-pick-keyfile").addEventListener("click", async () => {
         const p = await pickOpenFile("Arquivo-chave", []);

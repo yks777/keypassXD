@@ -55,10 +55,7 @@ pub fn is_crypto_field(name: &str) -> bool {
 
 /// Campos de chave SSH (Fase 1): o editor genérico nunca os toca.
 pub fn is_ssh_field(name: &str) -> bool {
-    matches!(
-        name,
-        SSH_PRIVATE_KEY_FIELD | SSH_PUBLIC_KEY_FIELD
-    )
+    matches!(name, SSH_PRIVATE_KEY_FIELD | SSH_PUBLIC_KEY_FIELD)
 }
 
 /// Chaves de custom data reservadas para chaves SSH (Fase 1).
@@ -443,6 +440,11 @@ pub struct VaultInfo {
     pub compression_label: String,
     /// Impressão digital curta (16 hex de SHA-256) do arquivo-chave, se houver.
     pub keyfile_fingerprint: Option<String>,
+    /// Caminho do arquivo-chave lembrado para este cofre (não é segredo:
+    /// só o caminho é mantido em memória; os bytes são descartados no
+    /// bloqueio e relidos no desbloqueio). `None` quando o cofre usa apenas
+    /// senha. Permite pré-preencher o campo na tela de bloqueio.
+    pub keyfile_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -464,5 +466,7 @@ pub struct ActivityItem {
     pub entry_id: String,
     pub title: String,
     pub username: String,
+    pub group_path: String,
+    pub entry_type: String,
     pub modified: Option<String>,
 }

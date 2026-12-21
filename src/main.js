@@ -24,14 +24,59 @@ import { renderSettings } from "./js/settings.js";
 import { renderHelp, renderAbout } from "./js/misc.js";
 import { showScreen, renderWelcome, renderLockScreen, renderOpenScreen, ensureVaultsDirConfigured, createVaultModal, openVaultModal } from "./js/welcome.js";
 import { init as cpInit, toggle as cpToggle } from "./js/command-palette.js";
+import { mountAsciiField } from "./js/ascii-field.js";
 
 const contentEl = () => document.getElementById("page-content");
 const FLUSH_PAGES = new Set(["vault"]);
 
-async function navigate(page, entryId = null) {
+const PAGE_TITLES = {
+  dashboard: "Dashboard",
+  vault: "Meu Cofre",
+  generator: "Gerador de Senhas",
+  reports: "Relatórios",
+  backup: "Backup",
+  settings: "Configurações",
+  help: "Ajuda",
+  about: "Sobre",
+};
+
+const HASH_PAGES = new Set(Object.keys(PAGE_TITLES));
+
+function pageFromHash() {
+  const raw = decodeURIComponent(location.hash.replace(/^#\/?/, "").split("?")[0]);
+  return HASH_PAGES.has(raw) ? raw : "dashboard";
+}
+
+function syncHash(page) {
+  const target = `#/${page}`;
+  if (location.hash === target) return;
+  history.pushState(null, "", target);
+}
+
+function updateDockActive(page) {
+  document.querySelectorAll("[data-page]").forEach((b) => {
+    const active = b.dataset.page === page;
+    b.classList.toggle("active", active);
+    if (b.classList.contains("dock-item")) {
+      if (active) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    }
+  });
+}
+
+function handleHashRoute() {
+  const page = pageFromHash();
+  if (page === S.page && S.vault?.open && !S.vault.locked) return;
+  navigate(page);
+}
+
+async function navigate(page, entryId = null, opts = {}) {
   if (!S.vault || !S.vault.open || S.vault.locked) return;
   S.page = page;
-  document.querySelectorAll("[data-page]").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
+  syncHash(page);
+  updateDockActive(page);
+  const crumb = document.getElementById("header-page");
+  if (crumb) crumb.textContent = PAGE_TITLES[page] || page;
   const content = contentEl();
   content.classList.toggle("flush", FLUSH_PAGES.has(page));
   content.innerHTML = "";
@@ -59,7 +104,7 @@ async function navigate(page, entryId = null) {
       else if (page === "generator") await renderGenerator(wrap);
       else if (page === "reports") await renderReports(wrap);
       else if (page === "backup") await renderBackup(wrap);
-      else if (page === "settings") await renderSettings(wrap);
+      else if (page === "settings") await renderSettings(wrap, opts);
       else if (page === "help") await renderHelp(wrap);
       else if (page === "about") await renderAbout(wrap);
     } catch (err) {
@@ -176,7 +221,7 @@ async function enterShell() {
     S.expandedGroups.add(S.tree.id);
     for (const c of S.tree.children || []) S.expandedGroups.add(c.id);
   }
-  await navigate("dashboard");
+  await navigate(pageFromHash());
   resetAutoLockTimer();
 }
 
@@ -247,6 +292,7 @@ function bindGlobalSearch() {
             .join("");
           results.querySelectorAll("[data-search-entry]").forEach((btn) =>
             btn.addEventListener("click", () => {
+              input.value = "";
               hide();
               navigate("vault", btn.dataset.searchEntry);
             })
@@ -262,6 +308,7 @@ function bindGlobalSearch() {
     if (e.key === "Enter") {
       const first = results.querySelector("[data-search-entry]");
       if (first) {
+        input.value = "";
         hide();
         navigate("vault", first.dataset.searchEntry);
       }
@@ -571,8 +618,17 @@ async function boot() {
   } catch {
     S.settings = null;
   }
-  const sidebar = document.getElementById("sidebar");
-  if (sidebar) sidebar.classList.toggle("collapsed", S.sidebarCollapsed);
+  // Fundo ASCII global: instância única atrás de todas as telas (pré-auth + shell).
+  // Montado uma vez aqui — nunca remontar por tela (evita vazar contextos WebGL);
+  // cores monocromáticas por tema em ascii-field.js.
+  mountAsciiField();
+
+  invoke("get_app_info")
+    .then((info) => {
+      const el = document.getElementById("app-version");
+      if (el && info?.version) el.textContent = `KEYPASSXD v${info.version}`;
+    })
+    .catch(() => {});
   bindActivityTracking();
   bindGlobalSearch();
   bindVaultMenu();
@@ -604,21 +660,11 @@ async function boot() {
     isVaultUnlocked: () => !!S.vault?.open && !S.vault?.locked,
   });
 
-  document.querySelectorAll("[data-page]").forEach((btn) =>
-    btn.addEventListener("click", () => navigate(btn.dataset.page))
-  );
-  document.getElementById("btn-collapse")?.addEventListener("click", async () => {
-    S.sidebarCollapsed = !S.sidebarCollapsed;
-    sidebar?.classList.toggle("collapsed", S.sidebarCollapsed);
-    try {
-      await saveSettings({ sidebar_collapsed: S.sidebarCollapsed });
-    } catch {}
-  });
   document.getElementById("btn-save")?.addEventListener("click", manualSave);
   document.getElementById("btn-lock")?.addEventListener("click", () => lockVault());
 
   window.addEventListener("kpx:navigate", (e) => {
-    navigate(e.detail.page, e.detail.entryId || null);
+    navigate(e.detail.page, e.detail.entryId || null, e.detail.tab ? { tab: e.detail.tab } : {});
   });
   window.addEventListener("kpx:external-change", (e) => {
     openExternalChangeModal(e.detail?.message || "");
@@ -647,8 +693,6 @@ async function boot() {
     updateChrome();
   });
   window.addEventListener("kpx:settings-changed", async () => {
-    const sidebarEl = document.getElementById("sidebar");
-    sidebarEl?.classList.toggle("collapsed", S.sidebarCollapsed);
     resetAutoLockTimer();
     updateChrome();
   });
@@ -667,6 +711,9 @@ async function boot() {
   if (bootError) bootError.style.display = "none";
 }
 
+window.addEventListener("hashchange", handleHashRoute);
+  window.addEventListener("popstate", handleHashRoute);
+
 boot().catch((err) => {
   const content = document.getElementById("page-content");
   if (content) {
@@ -677,6 +724,6 @@ boot().catch((err) => {
     content.style.height = "100vh";
     content.style.padding = "24px";
     content.style.textAlign = "center";
-    content.innerHTML = `<div style="max-width:460px"><div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:24px;color:var(--text)"><div style="font-size:13px;color:var(--text-3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px">Erro ao iniciar</div><div style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text)">O KeyPassXD não conseguiu iniciar a interface.</div><pre style="font-size:11.5px;font-family:var(--mono);color:var(--text-2);white-space:pre-wrap;word-break:break-word;line-height:1.5;background:var(--bg-2);border:1px solid var(--border-soft);border-radius:6px;padding:10px 12px;overflow:auto">${String(err ?? "").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre></div></div>`;
+    content.innerHTML = `<div style="max-width:460px"><div style="border:1px solid var(--kpx-border);background:var(--kpx-surface-elevated);border-radius:var(--kpx-radius);padding:24px;color:var(--kpx-text-primary)"><div style="font-size:13px;color:var(--kpx-text-muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px">Erro ao iniciar</div><div style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--kpx-text-primary)">O KeyPassXD não conseguiu iniciar a interface.</div><pre style="font-size:11.5px;font-family:var(--kpx-mono);color:var(--kpx-text-secondary);white-space:pre-wrap;word-break:break-word;line-height:1.5;background:var(--glass-input-bg);border:1px solid var(--kpx-border-subtle);border-radius:6px;padding:10px 12px;overflow:auto">${String(err ?? "").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre></div></div>`;
   }
 });

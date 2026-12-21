@@ -49,17 +49,18 @@ function wifiQrEscape(v) {
 export async function renderVaultPage(container) {
   container.innerHTML = `
     <div class="vault-layout" id="vault-layout">
-      <aside class="group-pane">
+      <aside class="group-pane card">
         <div class="group-pane-head">
           <h3>Grupos</h3>
           <button class="icon-btn" id="btn-new-group" title="Novo grupo (Ctrl+Shift+N)">${icon("folder-plus")}</button>
         </div>
-        <div class="group-list" id="group-list"></div>
+        <div class="group-list card card--compact" id="group-list"></div>
       </aside>
       <section class="entries-pane">
         <div class="entries-pane-head">
           <h2 id="entries-title">Entradas</h2>
           <div class="entries-tools">
+            <button class="btn sm icon-only" id="btn-toggle-groups" title="Mostrar/ocultar painel de grupos">${icon("folder")}</button>
             <div class="search-inline">
               ${icon("search")}
               <input class="input" id="vault-search" type="search" placeholder="Filtrar neste cofre…">
@@ -73,14 +74,19 @@ export async function renderVaultPage(container) {
             <button class="btn primary sm" id="btn-new-entry">${icon("plus", "sm")} Nova senha</button>
           </div>
         </div>
-        <div class="entry-list" id="entry-list"></div>
+        <div class="entries-colhead" aria-hidden="true"><span>Entrada</span><span class="ech-date">Atualizada</span></div>
+        <div class="entry-list card card--compact" id="entry-list"></div>
       </section>
-      <aside class="detail-pane" id="detail-pane" aria-label="Detalhes da entrada"></aside>
+      <aside class="detail-pane card" id="detail-pane" aria-label="Detalhes da entrada"></aside>
     </div>`;
 
   if (!S.selectedGroupId && S.tree) {
     S.selectedGroupId = S.tree.id;
     S.expandedGroups.add(S.tree.id);
+  }
+  // Janela estreita: começa com grupos recolhidos (toggle no cabeçalho reabre).
+  if (window.innerWidth < 768) {
+    container.querySelector("#vault-layout")?.classList.add("groups-hidden");
   }
   bindVaultEvents();
   bindEscapeToCloseDetail();
@@ -93,6 +99,9 @@ export async function renderVaultPage(container) {
 
 function bindVaultEvents() {
   vaultEl()?.querySelector("#btn-new-group")?.addEventListener("click", () => openGroupModal(null));
+  vaultEl()?.querySelector("#btn-toggle-groups")?.addEventListener("click", () => {
+    vaultEl()?.querySelector("#vault-layout")?.classList.toggle("groups-hidden");
+  });
   vaultEl()?.querySelector("#btn-new-entry")?.addEventListener("click", () => openEntryEditor(null, S.selectedGroupId));
   const search = vaultEl()?.querySelector("#vault-search");
   search?.addEventListener("input", () => {
@@ -194,6 +203,77 @@ export function renderGroupTree() {
       openGroupDeleteModal(btn.dataset.groupDel);
     })
   );
+  if (!host.dataset.ctxBound) {
+    host.dataset.ctxBound = "1";
+    host.addEventListener("contextmenu", (e) => {
+      const btn = e.target.closest("[data-group]");
+      if (!btn) return;
+      e.preventDefault();
+      openGroupContextMenu(btn.dataset.group, e.clientX, e.clientY);
+    });
+  }
+}
+
+let ctxMenuEl = null;
+let ctxCleanup = null;
+function closeGroupContextMenu() {
+  ctxMenuEl?.remove();
+  ctxMenuEl = null;
+  if (ctxCleanup) { ctxCleanup(); ctxCleanup = null; }
+}
+
+function openGroupContextMenu(groupId, x, y) {
+  closeGroupContextMenu();
+  const group = findGroup(S.tree, groupId);
+  if (!group) return;
+  const items = [
+    { label: "Novo subgrupo", icon: "folder-plus", run: () => openGroupModal(groupId) },
+  ];
+  if (!group.is_root) {
+    items.push(
+      { label: "Editar grupo", icon: "pencil", run: () => openGroupModal(null, groupId) },
+      {
+        label: "Duplicar grupo", icon: "copy",
+        run: async () => {
+          try {
+            await invoke("group_duplicate", { groupId });
+            await afterMutationRefresh();
+            toast("ok", "Grupo duplicado");
+          } catch (err) { toastError(err, "Não foi possível duplicar o grupo"); }
+        },
+      },
+      { label: "Excluir grupo", icon: "trash-2", danger: true, run: () => openGroupDeleteModal(groupId) },
+    );
+  }
+  const menu = document.createElement("div");
+  menu.className = "ctx-menu card card--compact";
+  menu.setAttribute("role", "menu");
+  menu.innerHTML = items
+    .map((it, i) => `<button type="button" class="ctx-item${it.danger ? " danger" : ""}" data-ctx="${i}">${icon(it.icon, "sm")} ${escapeHtml(it.label)}</button>`)
+    .join("");
+  document.body.appendChild(menu);
+  const w = menu.offsetWidth || 200;
+  const h = menu.offsetHeight || 160;
+  menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - w - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - h - 8))}px`;
+  ctxMenuEl = menu;
+  const onDown = (e) => { if (!menu.contains(e.target)) closeGroupContextMenu(); };
+  const onKey = (e) => { if (e.key === "Escape") closeGroupContextMenu(); };
+  document.addEventListener("mousedown", onDown);
+  document.addEventListener("keydown", onKey);
+  window.addEventListener("resize", closeGroupContextMenu);
+  ctxCleanup = () => {
+    document.removeEventListener("mousedown", onDown);
+    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("resize", closeGroupContextMenu);
+  };
+  menu.querySelectorAll("[data-ctx]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const it = items[Number(btn.dataset.ctx)];
+      closeGroupContextMenu();
+      it?.run();
+    })
+  );
 }
 
 export function selectGroup(groupId) {
@@ -202,7 +282,7 @@ export function selectGroup(groupId) {
   const group = findGroup(S.tree, groupId);
   const title = vaultEl()?.querySelector("#entries-title");
   if (title && group) {
-    title.innerHTML = `${icon(group.is_root ? "vault" : "folder", "sm")} ${escapeHtml(group.name || "Cofre")} <span class="dim small" style="font-weight:500">· ${group.entry_count_total} ${group.entry_count_total === 1 ? "entrada" : "entradas"}</span>`;
+    title.innerHTML = `${icon(group.is_root ? "vault" : "folder")} ${escapeHtml(group.name || "Cofre")} <span class="dim small" style="font-weight:500">· ${group.entry_count_total} ${group.entry_count_total === 1 ? "entrada" : "entradas"}</span>`;
   }
   renderGroupTree();
   renderEntryList();
@@ -250,12 +330,12 @@ export function renderEntryList() {
   const group = findGroup(S.tree, S.selectedGroupId || S.tree?.id);
   const title = vaultEl()?.querySelector("#entries-title");
   if (title && group) {
-    title.innerHTML = `${icon(group.is_root ? "vault" : "folder", "sm")} ${escapeHtml(group.name || "Cofre")} <span class="dim small" style="font-weight:500">· ${group.entry_count_total} ${group.entry_count_total === 1 ? "entrada" : "entradas"}</span>`;
+    title.innerHTML = `${icon(group.is_root ? "vault" : "folder")} ${escapeHtml(group.name || "Cofre")} <span class="dim small" style="font-weight:500">· ${group.entry_count_total} ${group.entry_count_total === 1 ? "entrada" : "entradas"}</span>`;
   }
   const entries = visibleEntries();
   if (!entries.length) {
     host.innerHTML = `
-      <div class="empty-state">
+      <div class="empty-state vault-empty-state">
         ${icon("key-round")}
         <h3>${S.vaultFilter || S.onlyFavorites ? "Nada por aqui" : "Nenhuma entrada neste grupo"}</h3>
         <p>${S.vaultFilter || S.onlyFavorites ? "Ajuste o filtro ou crie uma nova entrada." : "Clique em “Nova senha” para adicionar a primeira credencial."}</p>
@@ -276,8 +356,9 @@ export function renderEntryList() {
             ${e.has_totp ? `<span class="badge" title="Tem TOTP">${icon("timer", "sm")} 2FA</span>` : ""}
             ${e.expired ? `<span class="badge" title="Expirada">${icon("clock", "sm")} Expirada</span>` : ""}
           </span>
-          <span class="e-sub">${escapeHtml(e.username || (e.entry_type === "crypto" ? e.network || "Carteira crypto" : "—"))}${e.group_path ? ` · ${escapeHtml(e.group_path)}` : ""}</span>
+          <span class="e-sub">${escapeHtml(e.username || (e.entry_type === "crypto" ? e.network || "Carteira crypto" : "—"))}${e.group_path ? ` · ${escapeHtml(e.group_path)}` : ""}${(e.tags || []).length ? ` <span class="e-tags">· ${(e.tags || []).slice(0, 2).map((t) => escapeHtml(t)).join(", ")}</span>` : ""}</span>
         </span>
+        <span class="e-date" title="Última modificação">${e.last_modification ? formatDate(e.last_modification) : ""}</span>
         <span class="e-actions">
           <span class="icon-btn" data-act="copy-pass" title="Copiar senha">${icon("key-round")}</span>
           <span class="icon-btn" data-act="fav" title="Favoritar">${icon("star")}</span>
@@ -485,11 +566,11 @@ function renderDetail() {
         })}
         ${kvRow("URL", d.url, { actions: d.url ? `<button class="icon-btn" data-copy="url" title="Copiar URL">${icon("copy")}</button>` : "" })}
         ${kvRow("Grupo", d.group_path || "(raiz do cofre)")}
-        ${fieldsHtml}
       </div>
       ${cryptoSectionHtml}
       ${wifiSectionHtml}
       ${d.notes ? `<div class="detail-section"><h4>Observações</h4><div class="notes-box">${escapeHtml(d.notes)}</div></div>` : ""}
+      ${fieldsHtml ? `<div class="detail-section"><h4>Campos adicionais</h4>${fieldsHtml}</div>` : ""}
 
       ${isCrypto ? "" : `<div class="detail-section">
         <h4>Autenticação em dois fatores (TOTP)</h4>
@@ -523,13 +604,13 @@ function renderDetail() {
       </div>
 
       <div class="detail-section">
-        <h4>Histórico</h4>
+        <h4>Histórico de versões</h4>
         <div id="history-slot"><p class="small dim">${d.history_count ? `${d.history_count} versão(ões) anterior(es).` : "Sem versões anteriores."}</p></div>
         ${d.history_count ? `<button class="btn sm" id="history-open" style="margin-top:6px">${icon("history", "sm")} Ver histórico</button>` : ""}
       </div>
 
       <div class="detail-section">
-        <h4>Informações</h4>
+        <h4>Metadados</h4>
         <p class="small muted">Criada em ${formatDateTime(d.times.creation)}<br>Modificada em ${formatDateTime(d.times.last_modification)}</p>
       </div>
 
@@ -824,7 +905,7 @@ async function toggleTotpForm(pane, d) {
     <div class="field"><label>Segredo (Base32) ou URL otpauth://</label>
       <input class="input mono" id="totp-secret" placeholder="JBSWY3DPEHPK3PXP ou otpauth://totp/…">
       <p class="hint">Se colar a URL completa, os campos abaixo são ignorados.</p></div>
-    <div class="grid-2">
+    <div class="grid-2 odd-fill">
       <div class="field"><label>Emissor</label><input class="input" id="totp-issuer" placeholder="Ex.: Minha Loja"></div>
       <div class="field"><label>Conta/Rótulo</label><input class="input" id="totp-label" value="${escapeHtml(d.username || d.title || "")}"></div>
       <div class="field"><label>Dígitos</label><select class="input" id="totp-digits"><option value="6">6</option><option value="7">7</option><option value="8">8</option></select></div>
@@ -1066,6 +1147,7 @@ export async function openEntryEditor(entryId, presetGroupId) {
     wide: true,
     bodyHTML: `
       ${errorBoxHtml()}
+      <h4 class="form-section-title">${icon("key-round", "sm")} Identificação</h4>
       <div class="grid-2">
         <div class="field"><label>Título *</label><input class="input" id="ed-title" value="${escapeHtml(detail?.title || "")}" placeholder="Ex.: Conta do banco"></div>
         <div class="field"><label>Tipo</label><select class="input" id="ed-type">${typeOptions}</select></div>
@@ -1074,6 +1156,7 @@ export async function openEntryEditor(entryId, presetGroupId) {
         <div class="field" id="ed-username-field"><label>Nome de usuário</label><input class="input" id="ed-username" value="${escapeHtml(detail?.username || "")}" autocomplete="off"></div>
         <div class="field" id="ed-url-field"><label>URL</label><input class="input" id="ed-url" value="${escapeHtml(detail?.url || "")}" placeholder="https://…"></div>
       </div>
+      <h4 class="form-section-title">${icon("lock", "sm")} Credenciais</h4>
       <div class="field"><label id="ed-password-label">Senha</label>
         <div class="password-field-row">
           <input class="input" id="ed-password" type="password" value="${escapeHtml(editorPassword)}" autocomplete="new-password">
@@ -1085,7 +1168,7 @@ export async function openEntryEditor(entryId, presetGroupId) {
         <p class="hint dim" id="ed-password-hint" style="display:none;margin-top:4px">É a senha/PIN definida no app da carteira. Gerar uma nova aqui não altera o app — só anote a senha que você já usa.</p>
       </div>
       <div id="ed-crypto-section" style="display:${isCryptoInitial ? "" : "none"}">
-        <h4 class="section-title" style="margin-top:4px">${icon("wallet", "sm")} Carteira crypto</h4>
+        <h4 class="form-section-title">${icon("wallet", "sm")} Carteira crypto</h4>
         <div class="field"><label>Frase de recuperação (BIP39)</label>
           <div class="password-field-row" style="align-items:flex-start">
             <textarea class="input mono crypto-phrase-blurred" id="ed-crypto-phrase" rows="3" spellcheck="false" autocomplete="off" placeholder="abandon abandon … about"></textarea>
@@ -1100,7 +1183,7 @@ export async function openEntryEditor(entryId, presetGroupId) {
             <button type="button" class="btn" id="ed-crypto-passphrase-eye" title="Mostrar/ocultar passphrase">${icon("eye")}</button>
           </div>
         </div>
-        <div class="grid-2">
+        <div class="grid-2 odd-fill">
           <div class="field"><label>Rede</label><input class="input" id="ed-crypto-network" value="${escapeHtml(pubVal("Network"))}" placeholder="Ex.: Bitcoin, Ethereum, Solana"></div>
           <div class="field"><label>Software da carteira</label><input class="input" id="ed-crypto-software" value="${escapeHtml(pubVal("Wallet Software"))}" placeholder="Ex.: MetaMask, Electrum, Ledger"></div>
           <div class="field"><label>Endereço público principal</label><input class="input mono" id="ed-crypto-address" value="${escapeHtml(pubVal("Public Address"))}" placeholder="bc1… / 0x…"></div>
@@ -1108,6 +1191,7 @@ export async function openEntryEditor(entryId, presetGroupId) {
           <div class="field"><label>Derivation path</label><input class="input mono" id="ed-crypto-derivation" value="${escapeHtml(pubVal("Derivation Path"))}" placeholder="m/44'/0'/0'"></div>
         </div>
       </div>
+      <h4 class="form-section-title">${icon("folder", "sm")} Classificação</h4>
       <div class="field"><label>Observações</label><textarea class="input" id="ed-notes">${escapeHtml(detail?.notes || "")}</textarea></div>
       <div class="grid-2">
         <div class="field"><label>Tags (separadas por vírgula)</label><input class="input" id="ed-tags" value="${escapeHtml((detail?.tags || []).join(", "))}"></div>
@@ -1118,10 +1202,10 @@ export async function openEntryEditor(entryId, presetGroupId) {
         <label class="row" style="cursor:pointer"><input type="checkbox" id="ed-expires" ${detail?.times?.expires ? "checked" : ""}> <span>Definir expiração</span></label>
         <input class="input" type="datetime-local" id="ed-expiry" style="width:220px" value="${detail?.times?.expiry ? String(detail.times.expiry).slice(0, 16) : ""}">
       </div>
-      <h4 class="section-title" style="margin-top:8px">${icon("list-checks", "sm")} Campos personalizados</h4>
+      <h4 class="form-section-title">${icon("list-checks", "sm")} Campos personalizados</h4>
       <div id="ed-fields">${rep.fields}</div>
       <button type="button" class="btn sm ghost" id="ed-add-field">${icon("plus", "sm")} Adicionar campo</button>
-      <h4 class="section-title">${icon("database", "sm")} Dados personalizados</h4>
+      <h4 class="form-section-title">${icon("database", "sm")} Dados personalizados</h4>
       <div id="ed-custom">${rep.customData}</div>
       <button type="button" class="btn sm ghost" id="ed-add-custom">${icon("plus", "sm")} Adicionar dado</button>
       <p class="hint dim" style="margin-top:12px">Anexos são gerenciados no painel de detalhes da entrada, após salvar.</p>`,

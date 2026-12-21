@@ -231,7 +231,7 @@ function createUI() {
   root.className = "cp-overlay";
   root.id = PANEL_ID;
   root.innerHTML = `
-    <div class="cp-panel" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
+    <div class="cp-panel card" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
       <div class="cp-head">
         ${icon("square-arrow", "sm")}
         <h2>Paleta de comandos</h2>

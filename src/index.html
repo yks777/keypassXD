@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>KeyPassXD</title>
     <link rel="icon" type="image/png" href="assets/logo.png">
+    <link rel="stylesheet" href="glass-tokens.css">
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="dock.css">
   </head>
   <body>
     <!-- Tela inicial: criar/abrir cofre -->
@@ -20,65 +22,76 @@
     <!-- Shell principal -->
     <div id="shell" style="height:100vh">
       <div id="app">
-        <aside class="sidebar" id="sidebar">
-          <div class="sidebar-head">
-            <span class="logo-mark"><img class="logo-img" src="assets/logo.png" alt="KeyPassXD"></span>
-            <span class="logo-text"><strong>KeyPassXD</strong><span>gerenciador local</span></span>
-          </div>
-          <nav class="nav" id="main-nav" aria-label="Navegação principal">
-            <button class="nav-item" data-page="dashboard"><img class="icon" src="assets/icons/layout-dashboard.svg" alt=""><span class="nav-label">Dashboard</span></button>
-            <button class="nav-item" data-page="vault"><img class="icon" src="assets/icons/vault.svg" alt=""><span class="nav-label">Meu Cofre</span></button>
-            <button class="nav-item" data-page="generator"><img class="icon" src="assets/icons/dices.svg" alt=""><span class="nav-label">Gerador de Senhas</span></button>
-            <button class="nav-item" data-page="reports"><img class="icon" src="assets/icons/heart-pulse.svg" alt=""><span class="nav-label">Relatórios</span></button>
-            <button class="nav-item" data-page="backup"><img class="icon" src="assets/icons/archive.svg" alt=""><span class="nav-label">Backup</span></button>
-          </nav>
-          <div class="sidebar-foot">
-            <div class="vault-menu-wrap">
-              <button type="button" class="vault-mini" id="vault-mini" title="" aria-haspopup="menu" aria-expanded="false">
-                <img class="icon sm" src="assets/icons/database.svg" alt="">
-                <span class="vault-mini-text" id="vault-mini-text">Nenhum cofre</span>
-                <img class="icon sm vault-mini-chevron" src="assets/icons/chevron-down.svg" alt="">
-              </button>
-              <div class="vault-menu" id="vault-menu" role="menu" style="display:none"></div>
-            </div>
-            <nav class="nav" style="padding:0" aria-label="Secundária">
-              <button class="nav-item" data-page="settings"><img class="icon" src="assets/icons/settings.svg" alt=""><span class="nav-label">Configurações</span></button>
-              <button class="nav-item" data-page="help"><img class="icon" src="assets/icons/circle-help.svg" alt=""><span class="nav-label">Ajuda</span></button>
-              <button class="nav-item" data-page="about"><img class="icon" src="assets/icons/info.svg" alt=""><span class="nav-label">Sobre o KeyPassXD</span></button>
-            </nav>
-            <button class="collapse-btn" id="btn-collapse" title="Recolher/expandir barra lateral">
-              <img class="icon sm" src="assets/icons/chevrons-left.svg" alt=""><span class="nav-label">Recolher</span>
-            </button>
-          </div>
-        </aside>
-
         <div class="main">
           <header class="header">
+            <div class="crumb" aria-label="Você está em"><span>KeyPassXD</span><span>/</span><span id="header-page">Dashboard</span></div>
             <div class="global-search">
               <img class="icon sm" src="assets/icons/search.svg" alt="">
-              <input class="input" id="global-search" type="search" placeholder="Pesquisar… tag: · type: · fav:true · updated:>2026-01-01  (Ctrl+F)" autocomplete="off">
-              <div class="search-results" id="search-results" style="display:none"></div>
+              <input class="input" id="global-search" type="search" placeholder="Pesquisar… tag: · type: · fav:true · has:totp · updated:>2026-01-01  (Ctrl+F)" autocomplete="off">
+              <div class="search-results card card--compact" id="search-results" style="display:none"></div>
             </div>
             <div class="header-actions">
+              <div class="vault-menu-wrap header-vault">
+                <button type="button" class="vault-mini" id="vault-mini" title="" aria-haspopup="menu" aria-expanded="false">
+                  <img class="icon sm" src="assets/icons/database.svg" alt="">
+                  <span class="vault-mini-text" id="vault-mini-text">Nenhum cofre</span>
+                  <img class="icon sm vault-mini-chevron" src="assets/icons/chevron-down.svg" alt="">
+                </button>
+                <div class="vault-menu card card--compact" id="vault-menu" role="menu" style="display:none"></div>
+              </div>
               <span class="vault-status" id="vault-status" title="Estado do cofre">
                 <span class="status-dot" id="status-dot"></span><span id="vault-status-text">—</span>
               </span>
               <button class="btn sm" id="btn-save" style="display:none"><img class="icon sm" src="assets/icons/save.svg" alt=""> Salvar</button>
-              <button class="btn sm ghost" id="btn-lock" title="Bloquear cofre (Ctrl+B)"><img class="icon sm" src="assets/icons/lock.svg" alt=""> Bloquear</button>
+              <button class="btn sm primary" id="btn-lock" title="Bloquear cofre (Ctrl+B)"><img class="icon sm" src="assets/icons/lock.svg" alt=""> Bloquear</button>
             </div>
           </header>
           <main class="content" id="page-content">
             <div id="boot-error" style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;padding:24px;text-align:center">
               <div style="max-width:460px">
-                <div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:24px;color:var(--text)">
-                  <div style="font-size:13px;color:var(--text-3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px">Iniciando KeyPassXD…</div>
-                  <div style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text)">Aguarde enquanto a interface é carregada.</div>
+                <div class="card">
+                  <div style="font-size:13px;color:var(--kpx-text-muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px">Iniciando KeyPassXD…</div>
+                  <div style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--kpx-text-primary)">Aguarde enquanto a interface é carregada.</div>
                 </div>
               </div>
             </div>
           </main>
         </div>
       </div>
+
+      <div class="dock-trigger" id="dock-trigger" tabindex="0" aria-label="Mostrar dock de navegação"></div>
+      <nav class="dock" id="dock" aria-label="Navegação principal" aria-hidden="true">
+        <a class="dock-item" href="#/dashboard" data-page="dashboard" aria-label="Dashboard">
+          <img class="icon dock-icon" src="assets/icons/layout-dashboard.svg" alt="">
+          <span class="dock-tooltip" aria-hidden="true">Dashboard</span>
+          <span class="dock-dot" aria-hidden="true"></span>
+        </a>
+        <a class="dock-item" href="#/vault" data-page="vault" aria-label="Meu Cofre">
+          <img class="icon dock-icon" src="assets/icons/vault.svg" alt="">
+          <span class="dock-tooltip" aria-hidden="true">Meu Cofre</span>
+          <span class="dock-dot" aria-hidden="true"></span>
+        </a>
+        <a class="dock-item" href="#/generator" data-page="generator" aria-label="Gerador de Senhas">
+          <img class="icon dock-icon" src="assets/icons/key-round.svg" alt="">
+          <span class="dock-tooltip" aria-hidden="true">Gerador de Senhas</span>
+          <span class="dock-dot" aria-hidden="true"></span>
+        </a>
+        <a class="dock-item" href="#/reports" data-page="reports" aria-label="Relatórios">
+          <img class="icon dock-icon" src="assets/icons/shield-check.svg" alt="">
+          <span class="dock-tooltip" aria-hidden="true">Relatórios</span>
+          <span class="dock-dot" aria-hidden="true"></span>
+        </a>
+        <a class="dock-item" href="#/backup" data-page="backup" aria-label="Backup">
+          <img class="icon dock-icon" src="assets/icons/database.svg" alt="">
+          <span class="dock-tooltip" aria-hidden="true">Backup</span>
+          <span class="dock-dot" aria-hidden="true"></span>
+        </a>
+        <a class="dock-item" href="#/settings" data-page="settings" aria-label="Configurações">
+          <img class="icon dock-icon" src="assets/icons/settings.svg" alt="">
+          <span class="dock-tooltip" aria-hidden="true">Configurações</span>
+          <span class="dock-dot" aria-hidden="true"></span>
+        </a>
+      </nav>
     </div>
 
     <div id="toasts" aria-live="polite"></div>
@@ -98,10 +111,10 @@
           content.style.textAlign = "center";
           content.innerHTML = `
             <div style="max-width:460px">
-              <div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:24px;color:var(--text)">
-                <div style="font-size:13px;color:var(--text-3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px">Erro ao iniciar</div>
-                <div style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text)">O KeyPassXD não conseguiu iniciar a interface.</div>
-                <pre style="font-size:11.5px;font-family:var(--mono);color:var(--text-2);white-space:pre-wrap;word-break:break-word;line-height:1.5;background:var(--bg-2);border:1px solid var(--border-soft);border-radius:6px;padding:10px 12px;overflow:auto">${String(msg ?? "").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
+              <div class="card">
+                <div style="font-size:13px;color:var(--kpx-text-muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px">Erro ao iniciar</div>
+                <div style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--kpx-text-primary)">O KeyPassXD não conseguiu iniciar a interface.</div>
+                <pre style="font-size:11.5px;font-family:var(--kpx-mono);color:var(--kpx-text-secondary);white-space:pre-wrap;word-break:break-word;line-height:1.5;background:var(--glass-input-bg);border:1px solid var(--kpx-border-subtle);border-radius:6px;padding:10px 12px;overflow:auto">${String(msg ?? "").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
               </div>
             </div>`;
         }
@@ -110,5 +123,6 @@
       window.addEventListener("unhandledrejection", (e) => { _showJsError(e.reason); });
     </script>
     <script type="module" src="main.js"></script>
+    <script type="module" src="dock.js"></script>
   </body>
 </html>

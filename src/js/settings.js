@@ -1,10 +1,13 @@
 /* Configurações: aparência, segurança, banco de dados, credenciais. */
 
-import { S, saveSettings, pickOpenFile, pickOpenDirectory, invoke, escapeHtml, copyText } from "./api.js";
+import { S, saveSettings, pickOpenFile, pickOpenDirectory, invoke, escapeHtml, copyText, securityStatus, securityRecentEvents, securityLockAll, securityCleanupClipboard } from "./api.js";
 import { icon } from "./icons.js";
 import { toast, toastError, openModal, confirmDialog, errorBoxHtml, showFormError, setButtonLoading } from "./ui.js";
 
-export async function renderSettings(container) {
+let activeSettingsTab = "general";
+const SETTINGS_TABS = ["general", "appearance", "security", "database", "backup", "support"];
+
+export async function renderSettings(container, opts = {}) {
   const s = S.settings || {};
   container.innerHTML = `
     <div class="content-inner">
@@ -17,29 +20,38 @@ export async function renderSettings(container) {
         <button class="btn primary" id="set-save">${icon("save", "sm")} Salvar configurações</button>
       </div>
 
-      <h2 class="section-title">${icon("monitor", "sm")} Aparência</h2>
-      <div class="card">
-        <div class="grid-2">
-          <div class="field"><label>Escala da interface</label>
-            <select class="input" id="set-ui-scale">
-              ${["90", "100", "110", "120"].map((v) => `<option value="${v}" ${String(s.ui_scale) === v ? "selected" : ""}>${v}%</option>`).join("")}
-            </select>
-          </div>
-          <div class="field"><label>Tema</label>
-            <select class="input" id="set-theme">
-              ${[["dark", "Escuro"], ["light", "Claro"], ["system", "Sistema"]].map(([v, l]) => `<option value="${v}" ${String(s.theme || "dark") === v ? "selected" : ""}>${l}</option>`).join("")}
-            </select>
-          </div>
-          <div class="field"><label>Idioma</label>
-            <select class="input" id="set-language" disabled><option>Português (Brasil)</option></select>
-            <p class="hint">Inglês está no plano (requer extração completa das strings).</p>
-          </div>
-        </div>
-        ${switchRow("set-sidebar", "Iniciar com a barra lateral recolhida", "Sua escolha é lembrada entre sessões.", s.sidebar_collapsed)}
+      <div class="tabs set-tabs" role="tablist" aria-label="Categorias de configurações">
+        <button class="tab" data-set-tab="general" role="tab">Geral</button>
+        <button class="tab" data-set-tab="appearance" role="tab">Aparência</button>
+        <button class="tab" data-set-tab="security" role="tab">Segurança</button>
+        <button class="tab" data-set-tab="database" role="tab">Banco de dados</button>
+        <button class="tab" data-set-tab="backup" role="tab">Backup</button>
+        <button class="tab" data-set-tab="support" role="tab">Recuperação e suporte</button>
       </div>
 
-      <h2 class="section-title">${icon("shield", "sm")} Segurança</h2>
-      <div class="card">
+      <h2 class="section-title" data-set-panel="general">${icon("sliders-horizontal", "sm")} Geral</h2>
+      <div class="card" data-set-panel="general">
+        <div class="field"><label>Idioma</label>
+          <select class="input" id="set-language" disabled><option>Português (Brasil)</option></select>
+          <p class="hint">Inglês está no plano (requer extração completa das strings).</p>
+        </div>
+        ${switchRow("set-close-tray", "Fechar a janela vai para a bandeja", "O X minimiza para o ícone da bandeja (clique para reabrir); sair de verdade pelo menu da bandeja. Desligado, fechar sai do aplicativo.", s.close_to_tray)}
+        ${switchRow("set-gen-history", "Histórico temporário do gerador", "Guarda as últimas senhas geradas apenas em memória, até bloquear o cofre.", s.generator_history)}
+        <p class="hint">Instância única: abrir o KeyPassXD duas vezes apenas foca a janela existente — nunca dois processos com o mesmo cofre em memória.</p>
+      </div>
+
+      <h2 class="section-title" data-set-panel="appearance">${icon("monitor", "sm")} Aparência</h2>
+      <div class="card" data-set-panel="appearance">
+        <div class="field"><label>Escala da interface</label>
+          <select class="input" id="set-ui-scale">
+            ${["90", "100", "110", "120"].map((v) => `<option value="${v}" ${String(s.ui_scale) === v ? "selected" : ""}>${v}%</option>`).join("")}
+          </select>
+          <p class="hint">Tema único escuro monocromático: fundo preto puro com o campo ASCII, sem cores saturadas.</p>
+        </div>
+      </div>
+
+      <h2 class="section-title" data-set-panel="security">${icon("shield", "sm")} Segurança</h2>
+      <div class="card" data-set-panel="security">
         <div class="grid-2">
           <div class="field"><label>Bloqueio automático por inatividade</label>
             <select class="input" id="set-autolock">
@@ -55,14 +67,13 @@ export async function renderSettings(container) {
         ${switchRow("set-lock-min", "Bloquear ao minimizar", "Bloqueia o cofre quando a janela é minimizada.", s.lock_on_minimize)}
         ${switchRow("set-lock-focus", "Bloquear ao perder o foco", "Bloqueia quando outra janela recebe o foco.", s.lock_on_focus_lost)}
         ${switchRow("set-hide-pw", "Ocultar senhas por padrão", "Senhas começam ocultas e só são reveladas sob demanda.", s.hide_passwords_default)}
-        ${switchRow("set-close-tray", "Fechar a janela vai para a bandeja", "O X minimiza para o ícone da bandeja (clique para reabrir); sair de verdade pelo menu da bandeja. Desligado, fechar sai do aplicativo.", s.close_to_tray)}
         <div class="row" style="margin-top:16px">
           <button class="btn primary" id="set-open-security-center">${icon("shield-check", "sm")} Security Center — painel de segurança e auditoria do cofre</button>
         </div>
       </div>
 
-      <h2 class="section-title">${icon("lock-open", "sm")} Desbloqueio rápido</h2>
-      <div class="card">
+      <h2 class="section-title" data-set-panel="security">${icon("lock-open", "sm")} Desbloqueio rápido</h2>
+      <div class="card" data-set-panel="security">
         <p class="small muted" style="margin-bottom:12px">PIN opcional (mínimo 8 caracteres, não só números) para reabrir este cofre depois de bloqueado, sem digitar a senha mestra. O material de chave fica cifrado (Argon2id + XChaCha20-Poly1305) no cofre de chaves do sistema (Secret Service) — a senha mestra em claro nunca é salva. Após 5 erros, só a senha mestra desbloqueia.</p>
         <div class="row between">
           <span class="small muted" id="set-quick-status">Verificando…</span>
@@ -73,22 +84,11 @@ export async function renderSettings(container) {
         </div>
       </div>
 
-      <h2 class="section-title">${icon("database", "sm")} Banco de dados</h2>
-      <div class="card">
+      <h2 class="section-title" data-set-panel="database">${icon("database", "sm")} Banco de dados</h2>
+      <div class="card" data-set-panel="database">
         ${switchRow("set-autosave", "Salvamento automático", "Grava o cofre (atomicamente) após cada alteração. Desligado, use Ctrl+S.", s.autosave)}
         ${switchRow("set-backup-before", "Cópia .bak antes de salvar", "Guarda uma cópia de segurança ao lado do cofre antes de sobrescrevê-lo.", s.backup_before_save)}
         <hr class="hr-soft">
-        ${switchRow("set-backup-auto", "Backup automático", "Cria cópias KDBX ao abrir/salvar, na frequência abaixo.", s.backup_auto_enabled)}
-        <div class="grid-2" style="margin-top:8px">
-          <div class="field"><label>Frequência (horas)</label><input class="input" type="number" id="set-backup-freq" min="1" max="720" value="${Number(s.backup_auto_freq_hours || 24)}"></div>
-          <div class="field"><label>Máximo de cópias mantidas</label><input class="input" type="number" id="set-backup-max" min="1" max="100" value="${Number(s.backup_auto_max || 5)}"></div>
-        </div>
-        <div class="field"><label>Pasta de destino dos backups automáticos</label>
-          <div class="input-group">
-            <input class="input mono" id="set-backup-dir" value="${escapeHtml(s.backup_dir || "")}" placeholder="Nenhuma pasta escolhida">
-            <button type="button" class="btn" id="set-backup-dir-pick">${icon("folder", "sm")} Escolher</button>
-          </div>
-        </div>
         <div class="field"><label>Pasta dos cofres</label>
           <div class="row between">
             <span class="mono small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(s.vaults_dir || "—")}</span>
@@ -103,13 +103,12 @@ export async function renderSettings(container) {
           </div>
           <p class="hint">Esquecer só limpa a sugestão de abertura automática; a pasta dos cofres não é alterada.</p>
         </div>
-      </div>
-
         <hr class="hr-soft">
-        <div class="field"><label>Derivação de chave (KDF) deste cofre</label>
+        <h3 class="set-subhead">${icon("key-round", "sm")} Derivação de chave (KDF) deste cofre</h3>
+        <div class="field"><label>Parâmetros atuais</label>
           <p class="small muted" id="set-kdf-current">${S.vault?.locked ? "Desbloqueie o cofre para ver." : `${escapeHtml(S.vault?.kdf_label || "—")} · ${escapeHtml(S.vault?.cipher_label || "")} · ${escapeHtml(S.vault?.compression_label || "")}`}</p>
         </div>
-        <div class="grid-3">
+        <div class="grid-3 kdf-grid">
           <div class="field"><label>Algoritmo</label>
             <select class="input" id="set-kdf-kind">
               <option value="argon2id" selected>Argon2id</option>
@@ -129,8 +128,24 @@ export async function renderSettings(container) {
         <p class="hint" id="set-kdf-bench-result">O benchmark sugere memória/iteracões mirando ~1 segundo de derivação. Aplicar regrava o cofre com os novos parâmetros (mesma senha e cifra).</p>
       </div>
 
-      <h2 class="section-title">${icon("scroll-text", "sm")} Recuperação e suporte</h2>
-      <div class="card">
+      <h2 class="section-title" data-set-panel="backup">${icon("archive", "sm")} Backup automático</h2>
+      <div class="card" data-set-panel="backup">
+        ${switchRow("set-backup-auto", "Backup automático", "Cria cópias KDBX ao abrir/salvar, na frequência abaixo.", s.backup_auto_enabled)}
+        <div class="grid-2" style="margin-top:8px">
+          <div class="field"><label>Frequência (horas)</label><input class="input" type="number" id="set-backup-freq" min="1" max="720" value="${Number(s.backup_auto_freq_hours || 24)}"></div>
+          <div class="field"><label>Máximo de cópias mantidas</label><input class="input" type="number" id="set-backup-max" min="1" max="100" value="${Number(s.backup_auto_max || 5)}"></div>
+        </div>
+        <div class="field"><label>Pasta de destino dos backups automáticos</label>
+          <div class="input-group">
+            <input class="input mono" id="set-backup-dir" value="${escapeHtml(s.backup_dir || "")}" placeholder="Nenhuma pasta escolhida">
+            <button type="button" class="btn" id="set-backup-dir-pick">${icon("folder", "sm")} Escolher</button>
+          </div>
+        </div>
+        <p class="hint">Cópias KDBX criptografadas com a chave atual do cofre, criadas ao abrir/salvar conforme a frequência. O histórico completo fica na página Backup.</p>
+      </div>
+
+      <h2 class="section-title" data-set-panel="support">${icon("scroll-text", "sm")} Recuperação e suporte</h2>
+      <div class="card" data-set-panel="support">
         <div class="row wrap" style="gap:8px">
           <button class="btn sm" id="set-emergency">${icon("file-text", "sm")} Folha de emergência (imprimir)</button>
           <button class="btn sm ghost" id="set-diagnostics">${icon("info", "sm")} Copiar diagnóstico sem segredos</button>
@@ -138,24 +153,19 @@ export async function renderSettings(container) {
         <p class="hint">A folha de emergência reúne caminho do cofre, formato, KDF/cifra e a impressão digital do arquivo-chave para restaurar o acesso sem o app. Nenhum segredo é pré-preenchido.</p>
       </div>
 
-      <h2 class="section-title">${icon("dices", "sm")} Gerador de senhas</h2>
-      <div class="card">
-        ${switchRow("set-gen-history", "Histórico temporário do gerador", "Guarda as últimas senhas geradas apenas em memória, até bloquear o cofre.", s.generator_history)}
-      </div>
-
-      <h2 class="section-title">${icon("key-round", "sm")} Credenciais do cofre</h2>
-      <div class="card">
+      <h2 class="section-title" data-set-panel="database">${icon("key-round", "sm")} Credenciais do cofre</h2>
+      <div class="card" data-set-panel="database">
         <p class="small muted" style="margin-bottom:14px">Altere a senha mestra e/ou o arquivo-chave. O arquivo é regravado com a nova chave de forma atômica; em caso de falha, nada muda.</p>
         <button class="btn" id="set-change-creds">${icon("key", "sm")} Alterar senha mestra / arquivo-chave</button>
       </div>
 
-      <h2 class="section-title">${icon("info", "sm")} Aplicativo</h2>
-      <div class="card">
+      <h2 class="section-title" data-set-panel="support">${icon("info", "sm")} Aplicativo</h2>
+      <div class="card" data-set-panel="support">
         <div id="set-app-info"><p class="muted small">Carregando…</p></div>
       </div>
 
-      <h2 class="section-title">${icon("plug", "sm")} Integrações nativas (Fase 1)</h2>
-      <div class="card">
+      <h2 class="section-title" data-set-panel="support">${icon("plug", "sm")} Integrações nativas (Fase 1)</h2>
+      <div class="card" data-set-panel="support">
         <p class="small muted" style="margin-bottom:14px">Integrações com o sistema operacional. Todas as operações ocorrem localmente, sem rede. Algumas estão disponíveis apenas em determinadas plataformas.</p>
 
         <h3 class="sub-section">${icon("terminal", "sm")} SSH Agent</h3>
@@ -200,6 +210,13 @@ export async function renderSettings(container) {
 
 
   const q = (sel) => container.querySelector(sel);
+  const activateTab = (name) => {
+    activeSettingsTab = SETTINGS_TABS.includes(name) ? name : "general";
+    container.querySelectorAll("[data-set-tab]").forEach((b) => b.classList.toggle("active", b.dataset.setTab === activeSettingsTab));
+    container.querySelectorAll("[data-set-panel]").forEach((el) => el.classList.toggle("set-panel-hidden", el.dataset.setPanel !== activeSettingsTab));
+  };
+  container.querySelectorAll("[data-set-tab]").forEach((b) => b.addEventListener("click", () => activateTab(b.dataset.setTab)));
+  activateTab(opts.tab || activeSettingsTab);
   q("#set-backup-dir-pick")?.addEventListener("click", async () => {
     const dir = await pickOpenDirectory("Pasta para backups automáticos");
     if (dir) q("#set-backup-dir").value = dir;
@@ -227,10 +244,8 @@ export async function renderSettings(container) {
     setButtonLoading(btn, true, "Salvando…");
     try {
       await saveSettings({
-        theme: q("#set-theme").value,
         close_to_tray: q("#set-close-tray").checked,
         ui_scale: q("#set-ui-scale").value,
-        sidebar_collapsed: q("#set-sidebar").checked,
         auto_lock_minutes: Number(q("#set-autolock").value),
         clipboard_clear_seconds: Number(q("#set-clipboard-clear").value),
         lock_on_minimize: q("#set-lock-min").checked,

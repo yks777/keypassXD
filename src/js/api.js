@@ -50,12 +50,10 @@ export const S = {
   genHistory: [],
   totpTimer: null,
   lastActivity: Date.now(),
-  sidebarCollapsed: false,
 };
 
 export async function loadSettings() {
   S.settings = await invoke("settings_get");
-  S.sidebarCollapsed = !!S.settings.sidebar_collapsed;
   applyUiScale(S.settings.ui_scale);
   applyTheme(S.settings.theme);
   return S.settings;
@@ -74,19 +72,12 @@ export function applyUiScale(scale) {
   if (app) app.style.zoom = String(Number(scale || "100") / 100);
 }
 
-let themeMqBound = false;
-export function applyTheme(theme) {
-  const pref = ["dark", "light", "system"].includes(theme) ? theme : "dark";
-  const mq = window.matchMedia?.("(prefers-color-scheme: light)");
-  const resolved = pref === "system" ? (mq?.matches ? "light" : "dark") : pref;
-  document.documentElement.dataset.theme = resolved;
-  document.documentElement.dataset.themePref = pref;
-  if (!themeMqBound && mq) {
-    themeMqBound = true;
-    mq.addEventListener?.("change", () => {
-      if (document.documentElement.dataset.themePref === "system") applyTheme("system");
-    });
-  }
+/* Tema único escuro (monocromático sobre preto + ASCII): qualquer valor
+   legado salvo ("light"/"system") é normalizado para "dark" aqui e no
+   backend (Settings::sanitized). Mantido como função para os chamadores
+   existentes em loadSettings/saveSettings não precisarem mudar. */
+export function applyTheme() {
+  document.documentElement.dataset.theme = "dark";
 }
 
 export async function refreshVaultInfo() {
@@ -203,7 +194,7 @@ export async function copyText(text, what = "Copiado") {
     vaultId: S.vault?.id || "",
     clearAfterSecs: secs > 0 ? secs : null,
   });
-  await invoke("secretRecordClipboardCopy", {
+  await invoke("secret_record_clipboard_copy", {
     vaultId: S.vault?.id || "",
     text: String(text),
   });

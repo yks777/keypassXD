@@ -249,6 +249,8 @@ pub fn run() {
             secret::commands::secret_security_status,
             secret::commands::secret_recent_events,
             secret::commands::secret_auto_lock_status,
+            secret::commands::secret_record_clipboard_copy,
+            secret::commands::secret_clipboard_default_clear_secs,
         ]);
     }
 
@@ -359,6 +361,8 @@ pub fn run() {
             secret::commands::secret_security_status,
             secret::commands::secret_recent_events,
             secret::commands::secret_auto_lock_status,
+            secret::commands::secret_record_clipboard_copy,
+            secret::commands::secret_clipboard_default_clear_secs,
         ]);
     }
 
@@ -470,6 +474,8 @@ pub fn run() {
             secret::commands::secret_security_status,
             secret::commands::secret_recent_events,
             secret::commands::secret_auto_lock_status,
+            secret::commands::secret_record_clipboard_copy,
+            secret::commands::secret_clipboard_default_clear_secs,
         ]);
     }
 
@@ -603,6 +609,8 @@ pub fn run() {
             secret::commands::secret_security_status,
             secret::commands::secret_recent_events,
             secret::commands::secret_auto_lock_status,
+            secret::commands::secret_record_clipboard_copy,
+            secret::commands::secret_clipboard_default_clear_secs,
         ]);
     }
 

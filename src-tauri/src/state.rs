@@ -6,6 +6,10 @@
 //! - "Bloquear" descarta o `Database` descriptografado da memória, mantendo
 //!   somente o material de chave para reabrir o arquivo mediante confirmação
 //!   da senha mestra no desbloqueio. "Fechar" descarta tudo.
+//! - O *caminho* do arquivo-chave (impressão digital do local, não do
+//!   conteúdo) é preservado durante o bloqueio para que o desbloqueio possa
+//!   reler os bytes do disco. Isso não é atalho de autenticação: sem a senha
+//!   mestra (ou sem o arquivo-chave na hora H) o cofre não abre.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -14,12 +18,23 @@ use std::sync::Mutex;
 
 use keepass::{Database, DatabaseKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 /// Material de chave da sessão (somente memória).
 pub struct KeyMaterial {
     pub password: Zeroizing<String>,
     pub keyfile: Option<Zeroizing<Vec<u8>>>,
+}
+
+/// Impressão digital curta (16 hex de SHA-256) do conteúdo de um arquivo-chave.
+/// Não é segredo: serve só para a UI mostrar que o cofre exige o 2º fator.
+pub fn keyfile_fingerprint(bytes: &[u8]) -> String {
+    let hex: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    hex.chars().take(16).collect()
 }
 
 impl KeyMaterial {
@@ -69,6 +84,31 @@ pub struct VaultSession {
     pub file_fingerprint: Option<String>,
     /// Tentativas falhas de desbloqueio rápido (PIN) nesta sessão bloqueada.
     pub quick_failures: u32,
+    /// Caminho do arquivo-chave usado por este cofre.
+    ///
+    /// Mantido durante o bloqueio de propósito: um caminho não é segredo, e é
+    /// ele que permite ao desbloqueio reler os bytes do disco. Os próprios
+    /// bytes continuam sendo zeroizados no bloqueio (`KeyMaterial` vazio).
+    pub keyfile_path: Option<PathBuf>,
+    /// Impressão digital curta do arquivo-chave, preservada com a sessão
+    /// bloqueada para a UI continuar sinalizando que o cofre usa 2º fator.
+    pub keyfile_fingerprint: Option<String>,
+}
+
+impl VaultSession {
+    /// Grava o material de chave da sessão e sincroniza os metadados não
+    /// sensíveis do arquivo-chave (caminho lembrado + impressão digital).
+    ///
+    /// `keyfile_path` é o caminho que passa a valer para este cofre: `None`
+    /// quando não há arquivo-chave (ex.: remoção nas credenciais).
+    pub fn set_key_material(&mut self, material: KeyMaterial, keyfile_path: Option<PathBuf>) {
+        self.keyfile_fingerprint = material
+            .keyfile
+            .as_ref()
+            .map(|bytes| keyfile_fingerprint(bytes.as_slice()));
+        self.keyfile_path = keyfile_path;
+        self.key = material;
+    }
 }
 
 impl VaultSession {
@@ -240,12 +280,17 @@ pub struct Settings {
     /// Manter histórico temporário (em memória) do gerador de senhas.
     pub generator_history: bool,
     pub last_vault_path: Option<String>,
+    /// Último arquivo-chave usado com `last_vault_path`. Guarda apenas o
+    /// caminho (nenhum conteúdo de segredo) para pré-preencher a tela de
+    /// abertura de cofres com 2º fator.
+    pub last_keyfile_path: Option<String>,
     /// Pasta onde ficam os arquivos .kdbx do usuário (sem segredos).
     pub vaults_dir: Option<String>,
     pub backup_history: Vec<BackupRecord>,
     /// Fechar a janela minimiza para a bandeja (tray) em vez de sair.
     pub close_to_tray: bool,
-    /// Tema da interface: "dark" | "light" | "system".
+    /// Tema da interface: sempre "dark" (monocromático sobre preto + ASCII).
+    /// Valores legados ("light"/"system") são normalizados em `sanitized`.
     pub theme: String,
     /// Espelho não sensível de que existe PIN rápido no keyring para o
     /// último cofre (a fonte de verdade é o próprio keyring do SO).
@@ -293,6 +338,7 @@ impl Default for Settings {
             sidebar_collapsed: false,
             generator_history: true,
             last_vault_path: None,
+            last_keyfile_path: None,
             vaults_dir: None,
             backup_history: Vec::new(),
             close_to_tray: false,
@@ -333,7 +379,8 @@ impl Settings {
         if !["90", "100", "110", "120"].contains(&self.ui_scale.as_str()) {
             self.ui_scale = "100".to_string();
         }
-        if !["dark", "light", "system"].contains(&self.theme.as_str()) {
+        // Tema único escuro: qualquer valor legado vira "dark".
+        if self.theme != "dark" {
             self.theme = "dark".to_string();
         }
         if self.backup_history.len() > 100 {
@@ -348,6 +395,11 @@ impl Settings {
         if let Some(d) = &self.vaults_dir {
             if d.trim().is_empty() {
                 self.vaults_dir = None;
+            }
+        }
+        if let Some(d) = &self.last_keyfile_path {
+            if d.trim().is_empty() {
+                self.last_keyfile_path = None;
             }
         }
         self

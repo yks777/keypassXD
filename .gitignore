@@ -1,14 +1,15 @@
 # KeyPassXD — arquivos que NÃO devem ser versionados
 #
 # Versiona-se apenas o código-fonte necessário para compilar e executar o
-# aplicativo: src/, src-tauri/ (Rust), Plugin-Omarchy/, scripts de build
-# e os lockfiles (package-lock.json e Cargo.lock — garanta que eles
-# NUNCA entrem aqui: são a garantia de builds reproduzíveis).
+# aplicativo: src/, src-tauri/ (Rust), Plugin-Omarchy/, scripts de build,
+# documentação e os lockfiles (package-lock.json e Cargo.lock — garanta que
+# eles NUNCA entram aqui: são a garantia de builds reproduzíveis).
 # Tudo abaixo é gerado localmente, baixado na instalação de dependências,
 # artefato de build ou dado sensível do usuário.
 
 # ── Dependências Node (apenas o Tauri CLI, devDependency de build) ────────
 node_modules/
+.node_modules/
 .npm/
 .pnp.*
 .yarn/
@@ -17,10 +18,11 @@ yarn-error.log*
 pnpm-debug.log*
 
 # ── Rust / Tauri: artefatos de compilação e arquivos gerados ──────────────
+/target/
 /src-tauri/target/
-target/
-src-tauri/gen/schemas/
+/src-tauri/gen/
 *.rs.bk
+*.profraw
 
 # ── Pacotes/bundles finais (gerados por build.sh / tauri build) ───────────
 # O build.sh copia o AppImage para a raiz como KeyPassXD.AppImage.
@@ -32,8 +34,15 @@ src-tauri/gen/schemas/
 *.msi
 *.nsis
 *.pkg
-dist/
-build/
+*.app
+*.exe
+*.flatpak
+*.snap
+/dist/
+/build/
+/out/
+/release/
+extension/dist/
 
 # ── Extensão do navegador: artefatos gerados na raiz de extension/ ─────────
 # O build.mjs espelha dist/chromium na raiz para permitir carregar a pasta
@@ -43,6 +52,19 @@ extension/panel.html
 extension/panel.css
 extension/panel.bundle.js
 extension/background.bundle.js
+
+# ── Caches de build/ferramentas ───────────────────────────────────────────
+.cache/
+.parcel-cache/
+.vite/
+.webpack/
+.next/
+.nuxt/
+.output/
+.turbo/
+*.tsbuildinfo
+.eslintcache
+.stylelintcache
 
 # ── Python (Plugin-Omarchy) ────────────────────────────────────────────────
 __pycache__/
@@ -66,6 +88,7 @@ htmlcov/
 # ── Cobertura de testes ────────────────────────────────────────────────────
 coverage/
 .nyc_output/
+*.lcov
 
 # ── Cofres, backups e segredos (NUNCA versionar) ───────────────────────────
 # Vaults KDBX do usuário, backups automáticos (*-backup-*.kdbx,
@@ -86,9 +109,14 @@ coverage/
 .env
 .env.*
 !.env.example
+!.env.sample
+!.env.template
 *.pem
 *.p12
 *.pfx
+*.jks
+*.keystore
+*.p8
 
 # ── Logs e temporários ─────────────────────────────────────────────────────
 logs/
@@ -103,12 +131,18 @@ logs/
 *.swo
 #*#
 .#*#
+*.pid
+*.seed
+*.stackdump
+core
+core.*
 
 # ── Sistema operacional ────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
 Desktop.ini
 ehthumbs.db
+.directory
 
 # ── Editores e IDEs ────────────────────────────────────────────────────────
 .idea/
@@ -117,3 +151,4 @@ ehthumbs.db
 
 # ── Ferramentas locais (estado/configuração desta máquina) ─────────────────
 .kilo/
+.freebuff/

@@ -8,6 +8,7 @@ import { openEntryEditor } from "./vault.js";
 
 let mode = "password";
 let current = "";
+let masked = false;
 
 export async function renderGenerator(container) {
   container.innerHTML = `
@@ -27,18 +28,20 @@ export async function renderGenerator(container) {
 
       <div class="grid-2 gen-grid" style="align-items:start">
         <div class="card" id="gen-options"></div>
-        <div>
-          <div class="generator-output">
+        <div class="gen-side">
+          <div class="generator-output card">
+            <div class="gen-head"><span>Saída</span><span>Backend Rust · CSPRNG do sistema</span></div>
             <div class="gen-value" id="gen-value">—</div>
             <div id="gen-strength"></div>
             <div class="gen-meta" id="gen-meta"></div>
             <div class="row" style="justify-content:center;margin-top:18px;flex-wrap:wrap">
               <button class="btn primary" id="gen-regenerate">${icon("refresh-cw", "sm")} Gerar nova</button>
+              <button class="btn icon-only" id="gen-eye" title="Mostrar/ocultar senha gerada">${icon("eye")}</button>
               <button class="btn" id="gen-copy" disabled>${icon("copy", "sm")} Copiar</button>
             </div>
           </div>
 
-          <div class="card" style="margin-top:16px">
+          <div class="card">
             <h2 class="section-title" style="margin-top:0">${icon("key-round", "sm")} Usar em uma entrada</h2>
             <p class="small muted" style="margin-bottom:12px">Aplica a senha gerada à entrada escolhida (a versão anterior fica no histórico da entrada).</p>
             <div class="row wrap">
@@ -50,7 +53,7 @@ export async function renderGenerator(container) {
             </div>
           </div>
 
-          <div class="card" style="margin-top:16px" id="gen-history-card">
+          <div class="card" id="gen-history-card">
             <div class="row between">
               <h2 class="section-title" style="margin:0">${icon("history", "sm")} Histórico temporário</h2>
               <button class="btn sm ghost" id="gen-history-clear">${icon("eraser", "sm")} Limpar</button>
@@ -131,6 +134,12 @@ function renderOptions(container) {
     if (!current) return;
     await copyText(current);
     toast("ok", "Senha copiada");
+  });
+  container.querySelector("#gen-eye")?.addEventListener("click", (e) => {
+    masked = !masked;
+    const valueEl = container.querySelector("#gen-value");
+    if (valueEl) valueEl.textContent = masked && current ? "•".repeat(Math.min(24, current.length)) : current || "—";
+    e.currentTarget.innerHTML = icon(masked ? "eye-off" : "eye");
   });
   container.querySelector("#gen-apply")?.addEventListener("click", async (e) => {
     const id = container.querySelector("#gen-target-entry").value;
@@ -279,7 +288,7 @@ async function generate(container) {
     toastError(err, "Não foi possível gerar");
     return;
   }
-  valueEl.textContent = current;
+  valueEl.textContent = masked && current ? "•".repeat(Math.min(24, current.length)) : current;
   if (copyBtn) copyBtn.disabled = false;
   if (applyBtn && container.querySelector("#gen-target-entry")?.value) applyBtn.disabled = false;
 
@@ -289,7 +298,7 @@ async function generate(container) {
   } catch {}
   if (strengthEl) strengthEl.innerHTML = strengthHtml(strength);
   if (metaEl && strength) {
-    metaEl.innerHTML = `<span>${strength.length} caracteres</span><span>${Math.round(strength.entropy_bits)} bits</span><span>Classes: ${escapeHtml((strength.classes || []).join(", ") || "—")}</span>`;
+    metaEl.innerHTML = `<div class="gen-meta-grid"><div class="gen-meta-cell"><span class="gmk">Comprimento</span><span class="gmv">${strength.length} caracteres</span></div><div class="gen-meta-cell"><span class="gmk">Entropia</span><span class="gmv">${Math.round(strength.entropy_bits)} bits</span></div><div class="gen-meta-cell"><span class="gmk">Classes</span><span class="gmv">${escapeHtml((strength.classes || []).join(", ") || "—")}</span></div></div>`;
   }
   if (S.settings?.generator_history) {
     S.genHistory.unshift({ value: current, at: Date.now(), kind: mode });

@@ -1,0 +1,87 @@
+/* KeyPassXD — tokens de glassmorphism técnico (FONTE ÚNICA de superfícies).
+
+   CARD CANÔNICO (--card-* / .card): valores exatos do card "Ações rápidas"
+   do Dashboard (.dash-card.glass): fundo 3%, blur 16px, borda 8%, raio 8px,
+   padding 24px, sem sombra, hover 6%/12% em 180ms cubic-bezier(0.4,0,0.2,1).
+   Todos os cards de todas as telas consomem este token — proibido redefinir
+   background/borda/raio/padding/blur/hover em styles.css para elementos .card.
+
+   As variáveis subtle/elevated permanecem apenas como paleta interna
+   para o dock (dock.css) e botões secundários, que NÃO são cards.
+   As classes subtle/elevated foram removidas. */
+
+:root {
+  --glass-radius: 8px;
+  --glass-bg: rgba(255, 255, 255, 0.03);
+  --glass-subtle-bg: rgba(255, 255, 255, 0.02);
+  --glass-elevated-bg: rgba(255, 255, 255, 0.045);
+  --glass-raised-bg: rgba(255, 255, 255, 0.10);
+  --glass-overlay-bg: rgba(255, 255, 255, 0.12);
+  --glass-surface-high: rgba(255, 255, 255, 0.07);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-subtle-border: rgba(255, 255, 255, 0.06);
+  --glass-border-soft: rgba(255, 255, 255, 0.10);
+  --glass-elevated-border: rgba(255, 255, 255, 0.12);
+  --glass-border-raised: rgba(255, 255, 255, 0.15);
+  --glass-border-overlay: rgba(255, 255, 255, 0.20);
+  --glass-hover-bg: rgba(255, 255, 255, 0.06);
+  --glass-hover-strong-bg: rgba(255, 255, 255, 0.08);
+  --glass-hover-border: rgba(255, 255, 255, 0.12);
+  --glass-tooltip-bg: rgba(0, 0, 0, 0.80);
+  --glass-tooltip-border: rgba(255, 255, 255, 0.14);
+  --glass-focus: rgba(255, 255, 255, 0.45);
+  --glass-input-bg: #101010;
+  --glass-elevated-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  --glass-chrome-bg: rgba(0, 0, 0, 0.60);
+  --glass-chrome-border: rgba(255, 255, 255, 0.08);
+  --glass-chrome-filter: blur(12px);
+  --glass-filter: blur(16px);
+  --glass-subtle-filter: blur(12px);
+  --glass-elevated-filter: blur(20px);
+  --glass-transition: background-color 180ms cubic-bezier(0.4, 0, 0.2, 1), border-color 180ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 180ms cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Card canônico: alias exato do card de referência do Dashboard. */
+  --card-bg: var(--glass-bg);
+  --card-filter: var(--glass-filter);
+  --card-border: var(--glass-border);
+  --card-radius: var(--glass-radius);
+  --card-hover-bg: var(--glass-hover-bg);
+  --card-hover-border: var(--glass-hover-border);
+  --card-padding: 24px;
+  --card-shadow: none;
+  --card-transition: var(--glass-transition);
+}
+
+/* .card--compact (linhas/células densas dentro de cards): mesma superfície
+   canônica; o padding compacto próprio continua declarado na regra do
+   elemento em styles.css, que carrega depois deste arquivo. */
+.card {
+  background: var(--card-bg);
+  -webkit-backdrop-filter: var(--card-filter);
+  backdrop-filter: var(--card-filter);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+  padding: var(--card-padding);
+  box-shadow: var(--card-shadow);
+  min-width: 0;
+  transition: var(--card-transition);
+}
+.card:hover {
+  background: var(--card-hover-bg);
+  border-color: var(--card-hover-border);
+}
+
+/* Sem movimento/backdrop: superfícies um pouco mais opacas para leitura.
+   --card-* são aliases de --glass-*, então herdam a compensação. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --glass-bg: rgba(255, 255, 255, 0.06);
+    --glass-subtle-bg: rgba(255, 255, 255, 0.06);
+    --glass-elevated-bg: rgba(255, 255, 255, 0.08);
+    --glass-chrome-bg: rgba(0, 0, 0, 0.85);
+    --glass-filter: none;
+    --glass-subtle-filter: none;
+    --glass-elevated-filter: none;
+    --glass-transition: none;
+  }
+}

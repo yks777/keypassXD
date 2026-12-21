@@ -185,6 +185,8 @@ mod tests {
             last_saved: None,
             file_fingerprint: None,
             quick_failures: 0,
+            keyfile_path: None,
+            keyfile_fingerprint: None,
         };
 
         assert!(!session.key.password.is_empty());
@@ -212,6 +214,8 @@ mod tests {
             last_saved: None,
             file_fingerprint: None,
             quick_failures: 0,
+            keyfile_path: None,
+            keyfile_fingerprint: None,
         };
 
         let zeroed = SecretManager::zeroize_session_key_material(&mut session);

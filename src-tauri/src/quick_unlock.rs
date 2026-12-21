@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::dto::VaultInfo;
-use crate::state::{load_settings, store_settings, AppState};
+use crate::state::{load_settings, read_keyfile, store_settings, AppState};
 use crate::vault::{self, fingerprint_bytes};
 
 const SERVICE: &str = "com.keypassxd.app";
@@ -285,11 +285,23 @@ pub fn quick_unlock_unlock(
                     .decode(b64)
                     .map_err(|_| "PIN rápido corrompido. Use a senha mestra.".to_string())?,
             ),
-            None => None,
+            // Blob sem arquivo-chave: usa o caminho lembrado do cofre (o
+            // material da sessão é zeroizado no bloqueio, só o caminho fica).
+            None => match &session.keyfile_path {
+                Some(path) => Some(read_keyfile(path).map_err(|_| {
+                    format!(
+                        "Não foi possível ler o arquivo-chave de \"{}\". \
+                         Use a senha mestra e selecione o arquivo.",
+                        path.display()
+                    )
+                })?),
+                None => None,
+            },
         };
         let material = vault::build_key_material(&plain.password, keyfile_bytes)?;
         let db = vault::open_database_at(&session.path, &material)?;
-        session.key = material;
+        let remembered = session.keyfile_path.clone();
+        session.set_key_material(material, remembered);
         session.db = Some(db);
         session.file_fingerprint = vault::file_fingerprint(&session.path);
         session.dirty = false;

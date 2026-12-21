@@ -55,6 +55,8 @@ fn make_session(path: PathBuf, db: Database) -> VaultSession {
         last_saved: None,
         file_fingerprint: None,
         quick_failures: 0,
+        keyfile_path: None,
+        keyfile_fingerprint: None,
     }
 }
 

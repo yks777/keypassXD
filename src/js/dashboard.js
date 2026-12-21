@@ -1,51 +1,7 @@
-/* Dashboard: vista de olhos no cofre.
-   Estatísticas calculadas pelo backend a partir do cofre aberto e atalhos
-   para as tarefas mais comuns. Preto, branco e cinza apenas — ícones locais,
-   sem emojis, sem cor de acento. */
+/* Dashboard: vista de olhos no cofre. Estatísticas calculadas pelo backend
+   (vault_stats) — nenhum número é inventado no frontend. */
 
-/* Assunto (pelo projeto, não inventado): KeyPassXD — gerenciador de senhas
-   local, offline-first, KDBX, Tauri + Rust. Sem rede, sem nuvem, sem
-   telemetria.
-   Público: pessoas que guardam credenciais (sites, e-mails, servidores,
-   chaves) e precisam encontrá-las e usá-las rápido, confiando que nada sai
-   do dispositivo.
-   Job único desta página: uma vista de olhos no cofre (quantas entradas,
-   grupos, favoritas, fracas/repetidas/antigas) e abrir a entrada certa em
-   poucos toques para copiar usuário/senha.
-
-   Tokens (P&B estrito, derivados do design system existente):
-     --void     #000000  fundo da aplicação
-     --paper    #ffffff  texto primário / botão primário
-     --charcoal #0a0a0a  painéis (sidebar, header) — preto levemente aceso
-     --graphite #262626  bordas e hairlines
-     --flint    #666666  rótulos e texto secundário
-     --ash      #a0a0a0  texto mudo, placeholders, desativado
-     --fog      #f5f5f5  hover e seleção sutil
-
-   Tipografia:
-     Display: Inter 800, tracking apertado — h1 e números de destaque, com
-     contenção (não é corpo de texto).
-     Body: Inter 400/550, 14px/1.6 — descrições e notas.
-     Dados: JetBrains Mono, 12–13px — domínios, usuários, senhas, contagens,
-     datas. Credenciais são dados de auditoria, não prosa; o mono trata com
-     precisão e escaneabilidade.
-
-   Assinatura (o risco, justificado): a linha de dados da entrada — cada
-   entrada como uma única linha densa em JetBrains Mono, sem card
-   arredondado, separada por hairline de 1px, domínio/usuário alinhados à
-   direita. Risco: listas inteiramente em mono podem ler como "terminal fria"
-   e perder leiturabilidade de prosa. Justificativa para um cofre de senhas:
-   credenciais são dados de auditoria — precisão vence calor. Tudo ao redor
-   fica quieto (sem gradiente, sem número grande com gradiente, sem cor).
-
-   Crítica a defaults: sem fundo creme com serif e terracota; sem preto com
-   acento verde ácido; sem marcadores 01/02/03 (o conteúdo não é sequência);
-   sem "big number + rótulo pequeno + gradiente" como tese do hero (o valor
-   grande aqui é o próprio dado, em uma grade de painel); sem card-soup
-   (bordas finas, mais espaço, menos arredondamento).
-*/
-
-import { S, invoke, escapeHtml, formatDateTime } from "./api.js";
+import { S, invoke, escapeHtml, formatDateTime, entryTypeMeta } from "./api.js";
 import { icon } from "./icons.js";
 import { toastError } from "./ui.js";
 import { openEntryEditor } from "./vault.js";
@@ -54,7 +10,8 @@ function navigate(page, entryId) {
   window.dispatchEvent(new CustomEvent("kpx:navigate", { detail: { page, entryId } }));
 }
 
-/* Fichas de dados do cofre. Aquelas com `nav` abrem os relatórios. */
+/* Campos reais de Stats (dto.rs): total_entries, total_groups, favorites,
+   weak, reused, old, expired, no_password. */
 const STATS = [
   { key: "total_entries", label: "Senhas", icon: "key-round", sub: "entradas no cofre" },
   { key: "total_groups", label: "Grupos", icon: "folder", sub: "incluindo subpastas" },
@@ -62,7 +19,34 @@ const STATS = [
   { key: "weak", label: "Fracas", icon: "shield-alert", sub: "entropia baixa", nav: "reports" },
   { key: "reused", label: "Repetidas", icon: "copy", sub: "mesma senha em várias entradas", nav: "reports" },
   { key: "old", label: "Antigas", icon: "clock", sub: "sem alteração há mais de 1 ano", nav: "reports" },
+  { key: "expired", label: "Expiradas", icon: "calendar", sub: "data de expiração vencida", nav: "reports" },
+  { key: "no_password", label: "Sem senha", icon: "key", sub: "entradas sem campo de senha", nav: "reports" },
 ];
+
+const SEC_BARS = [
+  { key: "weak", label: "Fracas" },
+  { key: "reused", label: "Repetidas" },
+  { key: "old", label: "Antigas" },
+  { key: "expired", label: "Expiradas" },
+  { key: "no_password", label: "Sem senha" },
+];
+
+function securityBarsHtml(stats) {
+  const total = Number(stats?.total_entries || 0);
+  if (!total) return `<p class="sec-empty">Nenhuma entrada para analisar.</p>`;
+  const rows = SEC_BARS.map((s) => {
+    const n = Number(stats?.[s.key] || 0);
+    const pct = Math.min(100, Math.round((n / total) * 100));
+    return `<div class="sec-row"><span>${escapeHtml(s.label)}</span><span class="sec-bar" data-zero="${pct === 0 ? "1" : "0"}"><div style="width:${pct}%"></div></span><span class="sec-num">${n} · ${pct}%</span></div>`;
+  }).join("");
+  const issues = SEC_BARS.reduce((sum, s) => sum + Number(stats?.[s.key] || 0), 0);
+  const note = issues === 0
+    ? `<p class="sec-empty">Nenhum indicador de risco nas categorias monitoradas.</p>`
+    : `<p class="sec-empty">${issues} ocorrência(s) no total. Abra os Relatórios para ver as entradas afetadas.</p>`;
+  return rows + note;
+}
+
+const PRIMARY_KEYS = new Set(["total_entries", "total_groups", "favorites"]);
 
 export async function renderDashboard(container) {
   let stats = null;
@@ -73,32 +57,51 @@ export async function renderDashboard(container) {
   }
   const vault = S.vault || {};
   const lastBackup = (S.settings?.backup_history || [])[0];
-  const dirty = vault.dirty ? " · <strong>alterações não salvas</strong>" : "";
+  const dirty = vault.dirty ? " · alterações não salvas" : "";
+  const vaultMeta = [
+    ["Formato", vault.format_version || "—"],
+    ["KDF", vault.kdf_label || "—"],
+    ["Cifra", vault.cipher_label || "—"],
+    ["Compressão", vault.compression_label || "—"],
+  ].filter(([, v]) => v && v !== "—");
 
   container.innerHTML = `
     <div class="content-inner">
       <div class="dash-head">
         <div>
-          <p class="dash-eyebrow">Cofre local · Offline</p>
+          <p class="welcome-eyebrow" style="margin-bottom:6px">Cofre local · Offline</p>
           <h1 class="page-title">Dashboard</h1>
-          <p class="page-sub">${escapeHtml(vault.name || "Cofre")} · ${escapeHtml(vault.format_version || "")}${dirty}</p>
+          <p class="page-sub">Visão geral da segurança e organização do seu cofre — <span class="mono">${escapeHtml(vault.name || "Cofre")}</span>${escapeHtml(dirty)}</p>
         </div>
         <div class="spacer"></div>
         <button class="btn primary" id="dash-new-entry">${icon("plus", "sm")} Nova senha</button>
       </div>
 
-      <div class="dash-stats">
-        ${STATS.map((s) => `
-          <div class="dash-stat"${s.nav ? ` data-nav="${s.nav}"` : ""}${s.nav ? ' title="Ver nos relatórios"' : ""}>
-            <p class="dash-label">${icon(s.icon, "sm")} ${escapeHtml(s.label)}</p>
-            <p class="dash-value">${stats?.[s.key] ?? "—"}</p>
-            <p class="dash-sub">${escapeHtml(s.sub)}</p>
-          </div>
-        `).join("")}
+      <div class="dash-stats" role="group" aria-label="Indicadores do cofre">
+        ${STATS.map((s) => {
+          const isPrimary = PRIMARY_KEYS.has(s.key);
+          const cls = isPrimary ? "dash-stat--primary" : "dash-stat--secondary";
+          return `
+            <div class="dash-stat ${cls} card"${s.nav ? ` data-nav="${s.nav}" tabindex="0" role="button" title="Ver nos relatórios"` : ""}>
+              <p class="dash-label">${icon(s.icon, "sm")} ${escapeHtml(s.label)}</p>
+              <p class="dash-value">${stats?.[s.key] ?? "—"}</p>
+              <p class="dash-sub">${escapeHtml(s.sub)}</p>
+            </div>
+          `;
+        }).join("")}
       </div>
 
-      <div class="grid-2" style="margin-top:16px">
-        <div class="dash-card">
+      <div class="pair-grid">
+        <div class="dash-card card">
+          <h2 class="dash-section-title">${icon("shield-alert", "sm")} Indicadores de segurança</h2>
+          <div>${securityBarsHtml(stats)}</div>
+          <hr class="dash-divider">
+          <div class="dash-actions">
+            <button class="btn sm" id="qa-reports">${icon("heart-pulse", "sm")} Abrir relatórios</button>
+          </div>
+        </div>
+
+        <div class="dash-card card">
           <h2 class="dash-section-title">${icon("sparkles", "sm")} Ações rápidas</h2>
           <div class="dash-actions">
             <button class="btn" id="qa-new-entry">${icon("key-round", "sm")} Nova senha</button>
@@ -111,14 +114,15 @@ export async function renderDashboard(container) {
           <div class="dash-meta">
             <div class="dash-meta-row">${icon("save", "sm")} Último salvamento: <strong class="dash-meta-value">${formatDateTime(stats?.last_saved || vault.last_saved)}</strong></div>
             <div class="dash-meta-row">${icon("archive", "sm")} Último backup: <strong class="dash-meta-value">${lastBackup ? `${formatDateTime(lastBackup.created_at)} (${escapeHtml(lastBackup.kind)})` : "nenhum backup registrado"}</strong></div>
+            ${vaultMeta.map(([k, v]) => `<div class="dash-meta-row">${icon("database", "sm")} ${escapeHtml(k)}: <strong class="dash-meta-value mono">${escapeHtml(v)}</strong></div>`).join("")}
           </div>
         </div>
+      </div>
 
-        <div class="dash-card">
-          <h2 class="dash-section-title">${icon("activity", "sm")} Atividades recentes</h2>
-          <div class="dash-list" id="dash-list">
-            ${renderActivities(stats?.activities)}
-          </div>
+      <div class="dash-card card" style="margin-top:1px">
+        <h2 class="dash-section-title">${icon("activity", "sm")} Entradas recentes</h2>
+        <div class="dash-list" id="dash-list">
+          ${renderActivities(stats?.activities)}
         </div>
       </div>
 
@@ -142,7 +146,11 @@ export async function renderDashboard(container) {
   container.querySelector("#qa-generator")?.addEventListener("click", () => navigate("generator"));
   container.querySelector("#qa-backup")?.addEventListener("click", () => navigate("backup"));
   container.querySelector("#qa-import")?.addEventListener("click", () => navigate("backup"));
-  container.querySelectorAll("[data-nav]").forEach((el) => el.addEventListener("click", () => navigate(el.dataset.nav)));
+  container.querySelector("#qa-reports")?.addEventListener("click", () => navigate("reports"));
+  container.querySelectorAll("[data-nav]").forEach((el) => {
+    el.addEventListener("click", () => navigate(el.dataset.nav));
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate(el.dataset.nav); } });
+  });
   container.querySelectorAll("[data-open-entry]").forEach((el) =>
     el.addEventListener("click", () => navigate("vault", el.dataset.openEntry))
   );
@@ -156,10 +164,10 @@ function renderActivities(activities) {
     .map(
       (a) => `
       <button class="dash-line" data-open-entry="${a.entry_id}" type="button">
-        ${icon("key-round", "sm")}
+        ${icon(entryTypeMeta(a.entry_type).icon, "sm")}
         <div style="flex:1;min-width:0">
           <p class="dash-line-title">${escapeHtml(a.title || "(sem título)")}</p>
-          <p class="dash-line-meta">${escapeHtml(a.username || "—")} · ${formatDateTime(a.modified)}</p>
+          <p class="dash-line-meta">${escapeHtml(a.username || "—")}${a.group_path ? ` · ${escapeHtml(a.group_path)}` : ""} · ${formatDateTime(a.modified)}</p>
         </div>
         ${icon("chevron-right", "sm")}
       </button>`

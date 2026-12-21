@@ -91,6 +91,8 @@ fn crypto_roundtrip_preserves_secrets_and_hides_them() {
         last_saved: None,
         file_fingerprint: None,
         quick_failures: 0,
+        keyfile_path: None,
+        keyfile_fingerprint: None,
     };
     vault::save_session(&mut session, false).expect("salvar");
 

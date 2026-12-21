@@ -1,0 +1,305 @@
+/* ---------------------------------------------------------------------------
+   KeyPassXD — dock flutuante auto-ocultável
+   Substitui a sidebar lateral. Glassmorphism técnico, sem fundos opacos.
+   --------------------------------------------------------------------------- */
+
+/* Fonte única dos valores: glass-tokens.css (--glass-*). Aqui só aliases. */
+:root {
+  --dock-bg: var(--glass-elevated-bg);
+  --dock-border: var(--glass-elevated-border);
+  --dock-card-bg: var(--glass-elevated-bg);
+  --dock-card-border: var(--glass-border);
+  --dock-card-hover-bg: var(--glass-raised-bg);
+  --dock-card-hover-border: var(--glass-border-raised);
+  --dock-card-active-bg: var(--glass-overlay-bg);
+  --dock-card-active-border: var(--glass-border-overlay);
+  --dock-header-bg: var(--glass-chrome-bg);
+  --dock-header-border: var(--glass-chrome-border);
+  --dock-tooltip-bg: var(--glass-tooltip-bg);
+  --dock-tooltip-border: var(--glass-tooltip-border);
+  --dock-focus: var(--glass-focus);
+  --dock-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+/* --- Zona de trigger (últimos 80px) -------------------------------------- */
+
+.dock-trigger {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 80px;
+  z-index: 90;
+  background: transparent;
+  /* Nunca bloqueia cliques: a zona de 80px é detectada via mousemove (dock.js);
+     o elemento permanece apenas como alvo de foco por teclado. */
+  pointer-events: none;
+}
+
+.dock-trigger:focus-visible {
+  /* Sem moldura na faixa inferior inteira: o dock subir já é o feedback de
+     foco; o próximo Tab cai no primeiro item, que tem anel próprio. */
+  outline: none;
+}
+
+/* --- Dock ---------------------------------------------------------------- */
+
+.dock {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  /* Abaixo de modal (100), palette (250) e toasts (200). */
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  background: var(--dock-bg);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--dock-border);
+  border-radius: 16px;
+  box-shadow: var(--dock-shadow);
+  transform: translate(-50%, calc(100% + 40px));
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform 300ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 300ms cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s linear 300ms;
+}
+
+.dock.is-visible {
+  transform: translate(-50%, 0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform 300ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 300ms cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s;
+}
+
+.dock-item {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--dock-card-bg);
+  border: 1px solid var(--dock-card-border);
+  color: #ffffff;
+  text-decoration: none;
+  transition:
+    background-color 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    border-color 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dock-item:hover {
+  background: var(--dock-card-hover-bg);
+  border-color: var(--dock-card-hover-border);
+}
+
+.dock-item.active {
+  background: var(--dock-card-active-bg);
+  border-color: var(--dock-card-active-border);
+}
+
+.dock-item:focus-visible {
+  outline: 2px solid var(--dock-focus);
+  outline-offset: 2px;
+}
+
+.dock-icon {
+  width: 20px;
+  height: 20px;
+  opacity: 1;
+  transition: transform 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dock-item:hover .dock-icon {
+  transform: translateY(-4px);
+}
+
+.dock-tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  z-index: 2;
+  padding: 4px 8px;
+  background: var(--dock-tooltip-bg);
+  border: 1px solid var(--dock-tooltip-border);
+  border-radius: 3px;
+  color: #ffffff;
+  font-family: var(--kpx-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition:
+    opacity 150ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 150ms cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s linear 150ms;
+}
+
+.dock-item:hover .dock-tooltip,
+.dock-item:focus-visible .dock-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, -4px);
+  transition:
+    opacity 150ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 150ms cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s;
+}
+
+.dock-dot {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #ffffff;
+  opacity: 0;
+  transform: translateX(-50%) scale(0);
+  transition:
+    opacity 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dock-item.active .dock-dot {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+
+/* --- Header full-width --------------------------------------------------- */
+
+.header {
+  width: 100%;
+  min-height: var(--kpx-header-h);
+  height: auto;
+  padding: 10px 24px;
+  background: var(--dock-header-bg);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--dock-header-border);
+  position: sticky;
+  top: 0;
+}
+
+/* Largura/padding do conteúdo: fonte única em styles.css (.content/.content-inner). */
+
+/* --- Seletor de cofre no header ------------------------------------------- */
+
+.header-vault {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.header .vault-mini {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding: 6px 10px;
+  border: 1px solid var(--glass-subtle-border);
+  border-radius: var(--glass-radius);
+  background: var(--glass-subtle-bg);
+  -webkit-backdrop-filter: var(--glass-subtle-filter);
+  backdrop-filter: var(--glass-subtle-filter);
+  color: var(--kpx-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+}
+
+.header .vault-mini:hover {
+  background: var(--glass-hover-bg);
+  border-color: var(--glass-hover-border);
+  color: var(--kpx-text-primary);
+}
+
+.header .vault-mini .vault-mini-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.header .vault-mini .vault-mini-chevron {
+  margin-left: auto;
+  opacity: 0.55;
+  transition: transform var(--kpx-transition-fast);
+}
+
+.header .vault-mini[aria-expanded="true"] .vault-mini-chevron {
+  transform: rotate(180deg);
+}
+
+.header .vault-menu {
+  top: calc(100% + 8px);
+  bottom: auto;
+  left: 0;
+}
+
+/* --- Responsivo ---------------------------------------------------------- */
+
+@media (max-width: 768px) {
+  .dock {
+    bottom: 12px;
+    padding: 6px;
+    gap: 4px;
+  }
+
+  .dock-item {
+    width: 40px;
+    height: 40px;
+  }
+
+  .dock-icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .header {
+    padding: 12px 16px;
+    gap: 10px;
+  }
+
+  .header-actions {
+    gap: 6px;
+  }
+
+  .header .vault-mini {
+    max-width: 160px;
+    padding: 5px 8px;
+  }
+
+  .vault-status {
+    display: none;
+  }
+}
+
+/* --- Movimento reduzido --------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .dock,
+  .dock-item,
+  .dock-icon,
+  .dock-tooltip,
+  .dock-dot {
+    transition: none !important;
+  }
+}

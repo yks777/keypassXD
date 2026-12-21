@@ -29,28 +29,28 @@ export async function renderBackup(container) {
       </div>
 
       <div class="backup-zone">
-        <div class="backup-action">
+        <div class="backup-action card">
           <span class="b-icon">${icon("hard-drive-download")}</span>
           <div>
-            <h3>Criar backup (KDBX criptografado)</h3>
+            <h3>Criar backup (KDBX criptografado) <span class="fmt-tag">KDBX</span></h3>
             <p>Copia o arquivo atual do cofre para o destino escolhido, com o nome atual da sessão no histórico.</p>
           </div>
           <div class="b-btns"><button class="btn primary" id="bk-create">${icon("save", "sm")} Criar backup</button></div>
         </div>
 
-        <div class="backup-action">
+        <div class="backup-action card">
           <span class="b-icon">${icon("file-down")}</span>
           <div>
-            <h3>Exportar banco completo (KDBX)</h3>
+            <h3>Exportar banco completo (KDBX) <span class="fmt-tag">KDBX</span></h3>
             <p>Gera um novo arquivo KDBX compatível com o KeePassXC, criptografado com a sua chave atual.</p>
           </div>
           <div class="b-btns"><button class="btn" id="bk-export-kdbx">${icon("download", "sm")} Exportar KDBX</button></div>
         </div>
 
-        <div class="backup-action">
+        <div class="backup-action card">
           <span class="b-icon">${icon("file-text")}</span>
           <div>
-            <h3>Exportar CSV / XML (texto puro)</h3>
+            <h3>Exportar CSV / XML (texto puro) <span class="fmt-tag">CSV</span> <span class="fmt-tag">XML</span></h3>
             <p><strong style="color:var(--text)">Atenção:</strong> esses formatos gravam senhas — e, no XML, também frases de recuperação de carteiras crypto — sem criptografia. Exigem confirmação explícita.</p>
           </div>
           <div class="b-btns">
@@ -59,10 +59,10 @@ export async function renderBackup(container) {
           </div>
         </div>
 
-        <div class="backup-action">
+        <div class="backup-action card">
           <span class="b-icon">${icon("upload")}</span>
           <div>
-            <h3>Importar</h3>
+            <h3>Importar <span class="fmt-tag">KDBX</span> <span class="fmt-tag">CSV</span> <span class="fmt-tag">XML</span></h3>
             <p>Importa entradas de outro banco KDBX (KeePassXC), de CSV ou de XML do KeePass. Grupos são criados conforme a estrutura de origem.</p>
           </div>
           <div class="b-btns">
@@ -79,7 +79,7 @@ export async function renderBackup(container) {
       <div class="card" style="margin-top:20px">
         <div class="row">${icon("archive")}<div>
           <strong>Backup automático</strong>
-          <p class="small muted">${S.settings?.backup_auto_enabled ? `Ativado a cada ${S.settings.backup_auto_freq_hours}h em <span class="mono">${escapeHtml(S.settings.backup_dir || "—")}</span> (máx. ${S.settings.backup_auto_max} cópias).` : "Desativado. Configure em Configurações › Banco de dados."}</p>
+          <p class="small muted">${S.settings?.backup_auto_enabled ? `Ativado a cada ${S.settings.backup_auto_freq_hours}h em <span class="mono">${escapeHtml(S.settings.backup_dir || "—")}</span> (máx. ${S.settings.backup_auto_max} cópias).` : "Desativado. Configure na aba Backup das Configurações."}</p>
         </div>
         <div style="margin-left:auto"><button class="btn sm" id="bk-goto-settings">${icon("settings-2", "sm")} Configurar</button></div></div>
       </div>
@@ -212,7 +212,7 @@ export async function renderBackup(container) {
   });
 
   container.querySelector("#bk-goto-settings")?.addEventListener("click", () => {
-    window.dispatchEvent(new CustomEvent("kpx:navigate", { detail: { page: "settings" } }));
+    window.dispatchEvent(new CustomEvent("kpx:navigate", { detail: { page: "settings", tab: "backup" } }));
   });
 
   await loadHistory(container);
@@ -234,7 +234,7 @@ async function loadHistory(container) {
   host.innerHTML = records
     .map(
       (r, i) => `
-    <div class="attach-row">
+    <div class="attach-row card card--compact">
       ${icon("archive")}
       <span class="a-main"><span class="a-name mono" style="font-size:12.5px">${escapeHtml(r.path)}</span><br><span class="a-sub">${formatDateTime(r.created_at)} · ${bytesLabel(r.size)} · ${escapeHtml(r.kind)}</span></span>
       <button class="btn sm" data-restore="${i}">${icon("folder-restore", "sm")} Restaurar</button>

@@ -38,7 +38,7 @@ export function openModal(opts) {
   overlay.className = "modal-overlay";
   const actions = opts.actions || [{ id: "close", label: "Fechar", kind: "ghost" }];
   overlay.innerHTML = `
-    <div class="modal ${opts.wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${escapeHtml(opts.title)}">
+    <div class="modal card ${opts.wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${escapeHtml(opts.title)}">
       <div class="modal-head">
         <h2>${escapeHtml(opts.title)}</h2>
         ${opts.dismissable === false ? "" : `<button class="icon-btn" data-close aria-label="Fechar">${icon("x")}</button>`}
@@ -144,12 +144,12 @@ export async function confirmDialog({ title, message, confirmLabel = "Confirmar"
     const m = openModal({
       title,
       bodyHTML: `
-        <div class="row" style="align-items:flex-start">
+        <div class="confirm-body">
           <span class="detail-icon" style="width:42px;height:42px">${icon(iconName, "lg")}</span>
-          <div style="flex:1">
-            <p style="color:var(--text-2);font-size:13.5px;line-height:1.6">${message}</p>
+          <div class="confirm-text">
+            <p>${message}</p>
             ${extraHtml}
-            ${requireCheck ? `<label class="row" style="margin-top:14px;cursor:pointer"><input type="checkbox" id="confirm-check"> <span>${escapeHtml(requireCheck)}</span></label>` : ""}
+            ${requireCheck ? `<label class="confirm-check-row"><input type="checkbox" id="confirm-check"> <span>${escapeHtml(requireCheck)}</span></label>` : ""}
           </div>
         </div>`,
       actions: [

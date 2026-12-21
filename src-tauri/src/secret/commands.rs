@@ -66,24 +66,36 @@ pub async fn secret_unlock_vault(
     password: String,
     keyfile_bytes: Option<Vec<u8>>,
 ) -> Result<(), String> {
-    // Construir material de chave do zero (não reutilizar material antigo).
+    // Obter caminho da sessão + arquivo-chave lembrado (o material de chave é
+    // zeroizado no bloqueio; só o caminho não sensível é preservado).
+    let (path, remembered) = state
+        .with_session_by_id_ref(&vault_id, |s| Ok((s.path.clone(), s.keyfile_path.clone())))
+        .map_err(|e| format!("Sessão não encontrada: {}", e))?;
+
+    // Material de chave do zero: bytes informados agora têm prioridade sobre
+    // o arquivo-chave lembrado do cofre.
+    let (keyfile, resolved) = match keyfile_bytes {
+        Some(bytes) => (Some(Zeroizing::new(bytes)), remembered),
+        None => match remembered {
+            Some(path) => {
+                let bytes = crate::state::read_keyfile(&path)?;
+                (Some(Zeroizing::new(bytes)), Some(path))
+            }
+            None => (None, None),
+        },
+    };
     let material = crate::state::KeyMaterial {
         password: Zeroizing::new(password),
-        keyfile: keyfile_bytes.map(Zeroizing::new),
+        keyfile,
     };
     // Validar o material (arquivo-chave, senha vazia, etc.).
     material.to_database_key()?;
-
-    // Obter caminho da sessão.
-    let path = state
-        .with_session_by_id_ref(&vault_id, |s| Ok(s.path.clone()))
-        .map_err(|e| format!("Sessão não encontrada: {}", e))?;
 
     let db = vault::open_database_at(&path, &material)?;
 
     // Armazenar na sessão.
     state.with_session_by_id(&vault_id, |s| {
-        s.key = material;
+        s.set_key_material(material, resolved);
         s.db = Some(db);
         s.dirty = false;
         Ok::<(), String>(())
@@ -117,10 +129,11 @@ pub async fn secret_cleanup_clipboard(
 
 /// Retorna o status de segurança geral para o Security Center.
 #[tauri::command]
-pub async fn secret_security_status(
-    state: State<'_, AppState>,
-) -> Result<SecurityStatus, String> {
-    let sessions = state.sessions.lock().map_err(|_| "Erro de estado.".to_string())?;
+pub async fn secret_security_status(state: State<'_, AppState>) -> Result<SecurityStatus, String> {
+    let sessions = state
+        .sessions
+        .lock()
+        .map_err(|_| "Erro de estado.".to_string())?;
     let locked = sessions.values().filter(|s| s.is_locked()).count();
     let open = sessions.values().filter(|s| !s.is_locked()).count();
     drop(sessions);
@@ -162,10 +175,11 @@ pub async fn secret_recent_events(
 
 /// Status do bloqueio automático (se há cofre desbloqueado).
 #[tauri::command]
-pub async fn secret_auto_lock_status(
-    state: State<'_, AppState>,
-) -> Result<bool, String> {
-    let sessions = state.sessions.lock().map_err(|_| "Erro de estado.".to_string())?;
+pub async fn secret_auto_lock_status(state: State<'_, AppState>) -> Result<bool, String> {
+    let sessions = state
+        .sessions
+        .lock()
+        .map_err(|_| "Erro de estado.".to_string())?;
     let any_unlocked = sessions.values().any(|s| !s.is_locked());
     drop(sessions);
     Ok(any_unlocked)

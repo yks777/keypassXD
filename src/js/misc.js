@@ -57,7 +57,7 @@ export async function renderHelp(container) {
       </div>
 
       <h2 class="section-title">${icon("sparkles", "sm")} Primeiros passos</h2>
-      <div class="grid-3">
+      <div class="help-grid">
         <div class="card feature-card"><h3>${icon("database", "sm")} 1. Crie ou abra um cofre</h3><p>Na tela inicial, crie um novo arquivo .kdbx com senha mestra (e arquivo-chave opcional) ou abra um banco existente do KeePassXC.</p></div>
         <div class="card feature-card"><h3>${icon("key-round", "sm")} 2. Organize em grupos</h3><p>Crie grupos e subgrupos (ex.: Pessoal, Trabalho) e cadastre entradas com usuário, senha, URL, tags, campos extras e anexos.</p></div>
         <div class="card feature-card"><h3>${icon("timer", "sm")} 3. Ative o 2FA (TOTP)</h3><p>Em cada entrada, adicione o segredo TOTP em otpauth://. Os códigos ficam no painel de detalhes, com temporizador e QR Code.</p></div>
@@ -69,9 +69,9 @@ export async function renderHelp(container) {
       </div>
 
       <h2 class="section-title">${icon("circle-help", "sm")} Perguntas frequentes</h2>
-      <div>
+      <div class="faq-stack">
         ${FAQS.map((f, i) => `
-          <div class="faq-item" data-faq="${i}">
+          <div class="faq-item card card--compact" data-faq="${i}">
             <button class="faq-head">${icon("chevron-right", "sm")} ${escapeHtml(f.q)}</button>
             <div class="faq-body">${escapeHtml(f.a)}</div>
           </div>`).join("")}
@@ -92,7 +92,7 @@ export async function renderAbout(container) {
     <div class="content-inner">
       <div class="welcome-hero" style="text-align:left;padding-top:8px">
         <div class="row">
-          <span class="welcome-logo" style="margin:0;width:64px;height:64px;border-radius:16px">${logo()}</span>
+          <span class="welcome-logo" style="margin:0;width:64px;height:64px">${logo()}</span>
           <div>
             <h1 style="font-size:26px">KeyPassXD ${escapeHtml(info?.version || "")}</h1>
             <p class="muted">Gerenciador de senhas desktop, 100% local e offline, compatível com KDBX.</p>

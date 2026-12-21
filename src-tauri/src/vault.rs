@@ -51,6 +51,17 @@ fn map_open_error(err: &DatabaseOpenError) -> String {
     }
 }
 
+/// Caminho normalizado do arquivo-chave informado pelo usuário (`None` quando
+/// o campo está vazio).
+fn keyfile_path_arg(value: Option<&str>) -> Option<PathBuf> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Monta o material de chave da sessão (senha + arquivo-chave) validando o
+/// arquivo-chave já na abertura/criação.
 pub fn build_key_material(
     password: &str,
     keyfile_bytes: Option<Vec<u8>>,
@@ -72,6 +83,123 @@ pub fn open_database_at(path: &Path, material: &KeyMaterial) -> Result<Database,
         File::open(path).map_err(|_| "Não foi possível abrir o arquivo do cofre.".to_string())?;
     let key = material.to_database_key()?;
     Database::open(&mut file, key).map_err(|e| map_open_error(&e))
+}
+
+/// Descarta o banco descriptografado e zeroiza a senha e o conteúdo do
+/// arquivo-chave. O *caminho* do arquivo-chave é mantido (não é segredo) para
+/// que o desbloqueio consiga reler os bytes do disco — ver `VaultSession`.
+pub fn lock_session(session: &mut VaultSession) {
+    session.key.password = Zeroizing::new(String::new());
+    session.key.keyfile = None;
+    session.db = None;
+    session.dirty = false;
+}
+
+/// Monta o material de chave do desbloqueio a partir do que o usuário digitou
+/// agora. O arquivo-chave vem, nesta ordem: do caminho escolhido na hora, ou
+/// do caminho lembrado da sessão (cofres com 2º fator).
+///
+/// Os bytes são lidos do disco nesta chamada — nada é reaproveitado da sessão
+/// bloqueada, cujo material foi zeroizado em `lock_session`.
+fn prepare_unlock_material(
+    password: String,
+    keyfile_path: Option<String>,
+    remembered: Option<PathBuf>,
+) -> Result<(KeyMaterial, Option<PathBuf>), String> {
+    let informed = keyfile_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let chosen: Option<PathBuf> = informed.map(PathBuf::from).or(remembered);
+
+    let (bytes, resolved) = match chosen {
+        Some(path) => {
+            let bytes = read_keyfile(&path).map_err(|_| {
+                format!(
+                    "Não foi possível ler o arquivo-chave de \"{}\". \
+                     Selecione o arquivo correto para desbloquear o cofre.",
+                    path.display()
+                )
+            })?;
+            (Some(Zeroizing::new(bytes)), Some(path))
+        }
+        None => (None, None),
+    };
+
+    let material = KeyMaterial {
+        password: Zeroizing::new(password),
+        keyfile: bytes,
+    };
+    // Validar já aqui (ex.: arquivo-chave XML malformado) antes de tocar no disco.
+    material.to_database_key()?;
+    Ok((material, resolved))
+}
+
+/// Desbloqueia o cofre ativo com a senha mestra (e o arquivo-chave, se o
+/// cofre usar). Núcleo do comando `vault_unlock`, separado do runtime Tauri
+/// para ser testável.
+pub fn unlock_active_session(
+    state: &AppState,
+    password: String,
+    keyfile_path: Option<String>,
+) -> Result<VaultInfo, String> {
+    let (locked, path, remembered) = state.with_session(|session| {
+        Ok((
+            session.is_locked(),
+            session.path.clone(),
+            session.keyfile_path.clone(),
+        ))
+    })?;
+    // Já desbloqueado: devolve as infos sem re-autenticar.
+    if !locked {
+        return state.with_session(|session| Ok(vault_info_of(session)));
+    }
+
+    // Monta o material sem segurar o lock (Argon2 é lento) e abre o arquivo.
+    let (material, resolved) = prepare_unlock_material(password, keyfile_path, remembered)?;
+    let db = open_database_at(&path, &material)?;
+
+    state.with_session(|session| {
+        session.set_key_material(material, resolved);
+        session.db = Some(db);
+        session.file_fingerprint = file_fingerprint(&session.path);
+        session.dirty = false;
+        session.quick_failures = 0;
+        session.last_saved = file_modified_label(&session.path);
+        Ok(vault_info_of(session))
+    })
+}
+
+/// Variante de `unlock_active_session` para um cofre específico (multi-cofre).
+pub fn unlock_session_by_id(
+    state: &AppState,
+    vault_id: &str,
+    password: String,
+    keyfile_path: Option<String>,
+) -> Result<VaultInfo, String> {
+    let (locked, path, remembered) = state.with_session_by_id_ref(vault_id, |session| {
+        Ok((
+            session.is_locked(),
+            session.path.clone(),
+            session.keyfile_path.clone(),
+        ))
+    })?;
+    if !locked {
+        return state.with_session_by_id_ref(vault_id, |session| Ok(vault_info_of(session)));
+    }
+
+    let (material, resolved) = prepare_unlock_material(password, keyfile_path, remembered)?;
+    let db = open_database_at(&path, &material)?;
+
+    state.with_session_by_id(vault_id, |session| {
+        session.set_key_material(material, resolved);
+        session.db = Some(db);
+        session.file_fingerprint = file_fingerprint(&session.path);
+        session.dirty = false;
+        session.quick_failures = 0;
+        session.last_saved = file_modified_label(&session.path);
+        Ok(vault_info_of(session))
+    })
 }
 
 /// Abre um banco KDBX a partir de bytes em memória (validação de backup
@@ -263,12 +391,14 @@ fn compression_label(config: &DatabaseConfig) -> String {
 }
 
 pub fn vault_info_of(session: &VaultSession) -> VaultInfo {
-    let keyfile_fingerprint = session.key.keyfile.as_ref().map(|bytes| {
-        fingerprint_bytes(bytes)
-            .chars()
-            .take(16)
-            .collect::<String>()
-    });
+    // A impressão digital fica na sessão (e não em `session.key`) para
+    // continuar visível mesmo com o cofre bloqueado — o material de chave é
+    // zeroizado no bloqueio, mas o caminho/arquivo-chave não é segredo.
+    let keyfile_fingerprint = session.keyfile_fingerprint.clone();
+    let keyfile_path = session
+        .keyfile_path
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string());
     let (version, entries, groups, kdf, cipher, compression, name) = match &session.db {
         Some(db) => (
             version_label(&db.config.version),
@@ -317,12 +447,17 @@ pub fn vault_info_of(session: &VaultSession) -> VaultInfo {
         cipher_label: cipher,
         compression_label: compression,
         keyfile_fingerprint,
+        keyfile_path,
     }
 }
 
-fn remember_vault(app: &tauri::AppHandle, path: &Path) {
+/// Lembra o último cofre aberto e o arquivo-chave usado com ele — neste caso
+/// apenas o *caminho*, para pré-preencher a tela de abertura na próxima
+/// execução. Nenhum conteúdo de segredo é persistido aqui.
+fn remember_vault(app: &tauri::AppHandle, path: &Path, keyfile_path: Option<&Path>) {
     let mut settings = load_settings(app);
     settings.last_vault_path = Some(path.to_string_lossy().to_string());
+    settings.last_keyfile_path = keyfile_path.map(|p| p.to_string_lossy().to_string());
     let _ = store_settings(app, &settings);
 }
 
@@ -467,6 +602,12 @@ pub fn vault_create(
     db.root_mut().name = name.trim().to_string();
     db.meta.master_key_changed = Some(NaiveDateTime::default());
 
+    let keyfile_path = keyfile_path_arg(keyfile_path.as_deref());
+    let keyfile_fingerprint = material
+        .keyfile
+        .as_ref()
+        .map(|bytes| crate::state::keyfile_fingerprint(bytes.as_slice()));
+
     let vault_id = uuid::Uuid::new_v4().to_string();
     let mut session = VaultSession {
         id: vault_id.clone(),
@@ -477,6 +618,8 @@ pub fn vault_create(
         last_saved: None,
         file_fingerprint: None,
         quick_failures: 0,
+        keyfile_path: keyfile_path.clone(),
+        keyfile_fingerprint,
     };
     save_session(&mut session, false)?;
     let info = vault_info_of(&session);
@@ -488,7 +631,7 @@ pub fn vault_create(
     guard.insert(vault_id.clone(), session);
     drop(guard);
     state.set_active(&vault_id)?;
-    remember_vault(&app, &path_buf);
+    remember_vault(&app, &path_buf, keyfile_path.as_deref());
     Ok(info)
 }
 
@@ -510,6 +653,11 @@ pub fn vault_open(
     };
     let material = build_key_material(&password, keyfile_bytes)?;
     let db = open_database_at(&path_buf, &material)?;
+    let keyfile_path = keyfile_path_arg(keyfile_path.as_deref());
+    let keyfile_fingerprint = material
+        .keyfile
+        .as_ref()
+        .map(|bytes| crate::state::keyfile_fingerprint(bytes.as_slice()));
     let vault_id = uuid::Uuid::new_v4().to_string();
     let mut session = VaultSession {
         id: vault_id.clone(),
@@ -520,6 +668,8 @@ pub fn vault_open(
         db: Some(db),
         dirty: false,
         last_saved: None,
+        keyfile_path: keyfile_path.clone(),
+        keyfile_fingerprint,
     };
     session.last_saved = file_modified_label(&path_buf);
     let info = vault_info_of(&session);
@@ -530,7 +680,7 @@ pub fn vault_open(
     guard.insert(vault_id.clone(), session);
     drop(guard);
     state.set_active(&vault_id)?;
-    remember_vault(&app, &path_buf);
+    remember_vault(&app, &path_buf, keyfile_path.as_deref());
     crate::backup::maybe_auto_backup(&app, &state);
     Ok(info)
 }
@@ -632,15 +782,13 @@ pub fn vault_list(dir: String) -> Result<Vec<VaultFileDto>, String> {
     Ok(out)
 }
 
+/// Bloqueia o cofre ativo, descartando o banco descriptografado e zeroizando
+/// o material de chave. O caminho do arquivo-chave é preservado (não é
+/// segredo) para o desbloqueio reler os bytes do disco.
 #[tauri::command]
 pub fn vault_lock(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.with_session(|session| {
-        // Zeroiza o material de chave (senha + arquivo-chave) para não
-        // permanecer em texto claro na memória após o bloqueio.
-        session.key.password = Zeroizing::new(String::new());
-        session.key.keyfile = None;
-        session.db = None;
-        session.dirty = false;
+        lock_session(session);
         Ok(())
     })
 }
@@ -762,15 +910,9 @@ pub fn vault_close_vault(
 
 /// Bloqueia um cofre específico pelo `id`.
 #[tauri::command]
-pub fn vault_lock_vault(
-    state: tauri::State<'_, AppState>,
-    vault_id: String,
-) -> Result<(), String> {
+pub fn vault_lock_vault(state: tauri::State<'_, AppState>, vault_id: String) -> Result<(), String> {
     state.with_session_by_id(&vault_id, |session| {
-        session.key.password = Zeroizing::new(String::new());
-        session.key.keyfile = None;
-        session.db = None;
-        session.dirty = false;
+        lock_session(session);
         Ok(())
     })
 }
@@ -784,29 +926,7 @@ pub fn vault_unlock_vault(
     password: String,
     keyfile_path: Option<String>,
 ) -> Result<VaultInfo, String> {
-    let session_ref = state
-        .with_session_by_id_ref(&vault_id, |s| Ok((s.path.clone(), s.key.keyfile.as_ref().map(|v| (**v).clone()))))
-        .map_err(|e| format!("Sessão não encontrada: {}", e))?;
-
-    let (path, existing_keyfile) = session_ref;
-
-    // Construir material de chave do zero.
-    let keyfile_bytes = keyfile_path.as_deref().map(std::fs::read).transpose()
-        .map_err(|_| "Não foi possível ler o arquivo-chave.")?;
-    let material = crate::state::KeyMaterial {
-        password: Zeroizing::new(password),
-        keyfile: keyfile_bytes.map(Zeroizing::new).or(existing_keyfile.map(Zeroizing::new)),
-    };
-    material.to_database_key()?;
-
-    let db = open_database_at(&path, &material)?;
-
-    state.with_session_by_id(&vault_id, |session| {
-        session.key = material;
-        session.db = Some(db);
-        session.dirty = false;
-        Ok(vault_info_of(session))
-    })
+    unlock_session_by_id(state.inner(), &vault_id, password, keyfile_path)
 }
 
 /// Verifica se um caminho de arquivo já está aberto como cofre.
@@ -823,33 +943,9 @@ pub fn vault_is_path_open(state: tauri::State<'_, AppState>, path: String) -> Re
 pub fn vault_unlock(
     state: tauri::State<'_, AppState>,
     password: String,
+    keyfile_path: Option<String>,
 ) -> Result<VaultInfo, String> {
-    // Se já estiver desbloqueado, retorna info sem re-autenticar.
-    let already = state.with_session(|session| Ok(!session.is_locked()))?;
-    if already {
-        return state.with_session(|session| Ok(vault_info_of(session)));
-    }
-
-    let session_ref = state.with_session(|session| Ok((session.path.clone(), session.key.keyfile.as_ref().map(|v| (**v).clone()))))?;
-    let (path, existing_keyfile) = session_ref;
-
-    // Construir material de chave do zero (nunca reutilizar material zeroizado).
-    let material = crate::state::KeyMaterial {
-        password: Zeroizing::new(password),
-        keyfile: existing_keyfile.map(Zeroizing::new),
-    };
-    material.to_database_key()?;
-    let db = open_database_at(&path, &material)?;
-
-    state.with_session(|session| {
-        session.key = material;
-        session.db = Some(db);
-        session.file_fingerprint = file_fingerprint(&session.path);
-        session.dirty = false;
-        session.quick_failures = 0;
-        session.last_saved = file_modified_label(&session.path);
-        Ok(vault_info_of(session))
-    })
+    unlock_active_session(state.inner(), password, keyfile_path)
 }
 
 #[tauri::command]
@@ -919,6 +1015,7 @@ pub fn vault_info(state: tauri::State<'_, AppState>) -> Result<VaultInfo, String
             cipher_label: String::new(),
             compression_label: String::new(),
             keyfile_fingerprint: None,
+            keyfile_path: None,
         }),
     }
 }
@@ -970,15 +1067,23 @@ pub fn vault_change_credentials(
             Some(p) if !p.is_empty() => Zeroizing::new(p.clone()),
             _ => Zeroizing::new(session.key.password.to_string()),
         };
-        let final_keyfile = if remove_keyfile {
+        let final_keyfile_path = if remove_keyfile {
             None
         } else {
             match &new_keyfile_path {
-                Some(p) if !p.trim().is_empty() => {
-                    Some(Zeroizing::new(read_keyfile(Path::new(p))?))
-                }
-                _ => session.key.keyfile.clone(),
+                Some(p) if !p.trim().is_empty() => Some(PathBuf::from(p.trim())),
+                _ => session.keyfile_path.clone(),
             }
+        };
+        // Bytes do arquivo-chave relidos do disco. Se o arquivo atual sumiu,
+        // mantêm-se os bytes já carregados (sessão desbloqueada) para não
+        // perder o 2º fator sem o usuário pretender removê-lo.
+        let final_keyfile = match &final_keyfile_path {
+            Some(path) => match read_keyfile(path) {
+                Ok(bytes) => Some(Zeroizing::new(bytes)),
+                Err(_) => session.key.keyfile.clone(),
+            },
+            None => None,
         };
         if final_password.is_empty() && final_keyfile.is_none() {
             return Err("O cofre precisa de senha mestra ou arquivo-chave.".to_string());
@@ -1010,7 +1115,7 @@ pub fn vault_change_credentials(
         }
         atomic_write(&session.path, &buffer)?;
         session.file_fingerprint = Some(fingerprint_bytes(&buffer));
-        session.key = new_material;
+        session.set_key_material(new_material, final_keyfile_path);
         if credentials_changed {
             // O blob do PIN cifraria o material antigo: apagar do keyring.
             let _ = crate::quick_unlock::delete_quick_unlock_entry(&session.path.to_string_lossy());

@@ -130,6 +130,8 @@ pub fn analyze(db: &Database) -> Analysis {
                 entry_id: item.entry_id.clone(),
                 title: item.title.clone(),
                 username: item.username.clone(),
+                group_path: item.group_path.clone(),
+                entry_type: crate::dto::entry_type(&entry.custom_data),
                 modified: fmt_time(Some(t)),
             });
         }

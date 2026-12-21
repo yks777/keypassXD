@@ -60,6 +60,8 @@ fn create_save_and_reopen_roundtrip() {
         last_saved: None,
         file_fingerprint: None,
         quick_failures: 0,
+        keyfile_path: None,
+        keyfile_fingerprint: None,
     };
     vault::save_session(&mut session, false).expect("salvar");
     assert!(!session.dirty);
@@ -118,6 +120,8 @@ fn kdbx3_database_upgrades_on_save_and_preserves_entries() {
         last_saved: None,
         file_fingerprint: None,
         quick_failures: 0,
+        keyfile_path: None,
+        keyfile_fingerprint: None,
     };
     vault::save_session(&mut session, false).expect("salvar convertido");
 
@@ -254,6 +258,8 @@ fn session_with_password(path: PathBuf, password: &str) -> Session {
         last_saved: None,
         file_fingerprint: None,
         quick_failures: 0,
+        keyfile_path: None,
+        keyfile_fingerprint: None,
     };
     vault::save_session(&mut session, false).expect("salvar sessão de teste");
     session
@@ -326,6 +332,8 @@ fn external_change_blocks_save() {
         last_saved: None,
         file_fingerprint: None,
         quick_failures: 0,
+        keyfile_path: None,
+        keyfile_fingerprint: None,
     };
     vault::save_session(&mut session, false).expect("primeiro salvamento");
     assert!(
